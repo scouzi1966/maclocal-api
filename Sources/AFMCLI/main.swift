@@ -393,6 +393,7 @@ struct MlxCommand: ParsableCommand {
           - vision model inference with images
         examples:
           - afm mlx -m Qwen/Qwen3-Coder-Next-4bit --port 9999
+          - afm mlx -m mlx-community/Qwen4-35B-A3B-4bit -s "Write a Swift hello world"
           - afm mlx -m mlx-community/Llama-3.1-8B-Instruct-4bit --top-k 40 --min-p 0.05
           - afm mlx -m org/model -s "Explain quicksort" --temperature 0.7
           - afm mlx -m org/model --vlm --media photo.jpg -s "Describe this image"
