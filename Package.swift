@@ -21,11 +21,11 @@ if let localAFMKitPath = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WO
     // tracked release manifest remains exact-versioned.
     afmKitDependency = .package(name: "AFMKit", path: localAFMKitPath)
 } else {
-    // Release builds lock one AFMKit package and all of its products together.
+    // Integration pin for AFMKit #142. Restore an exact release before publishing.
     // Bumping AFMKit is therefore one explicit, reviewable AFM change.
     afmKitDependency = .package(
         url: "https://github.com/scouzi1966/AFMKit.git",
-        exact: "0.1.18-rc.11"
+        revision: "f1cc92c3784a7f1f6e817494e1ce8d92ea2dafd6"
     )
 }
 
