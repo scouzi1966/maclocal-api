@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Measure one local AFM or oMLX server. Start a fresh server for each run.
+
+Use the same Qwen4-35B-A3B-4bit snapshot for both engines. Disable thinking
+and speculative decoding at launch. A fresh server avoids prefix cache hits.
+Run with --repetitions 150, 400 or 800 for the three reference lengths.
+"""
+import argparse
+import hashlib
+import json
+import math
+from statistics import median
+from time import perf_counter
+from urllib.request import Request, urlopen
+
+
+PROMPT = ("Write a detailed Swift tutorial on sorting algorithms with five complete code "
+          "examples. Include a discussion of complexity after every example.")
+LINE = "The quick brown fox jumps over the lazy dog.\n"
+WORDS = ("Warm", "Alpha", "Bravo", "Charlie")
+
+
+def measure(url, model, word, repetitions):
+    prompt = word + "\n" + LINE * repetitions + PROMPT
+    body = dict(model=model, messages=[dict(role="user", content=prompt)],
+                temperature=0, max_tokens=256, stream=True,
+                stream_options=dict(include_usage=True),
+                chat_template_kwargs=dict(enable_thinking=False))
+    request = Request(url + "chat/completions", json.dumps(body).encode(),
+                      {"Content-Type": "application/json"})
+    times, text, usage = [], [], {}
+    start = perf_counter()
+    with urlopen(request, timeout=180) as response:
+        for line in response:
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if data == b"[DONE]":
+                break
+            event = json.loads(data)
+            if "error" in event:
+                raise RuntimeError(event["error"])
+            usage = event.get("usage") or usage
+            for choice in event.get("choices", []):
+                d = choice.get("delta", {})
+                if d.get("reasoning_content") or d.get("reasoning"):
+                    raise ValueError("Unexpected reasoning tokens. Check thinking settings.")
+                if d.get("content"):
+                    times.append(perf_counter())
+                    text.append(d["content"])
+    elapsed = perf_counter() - start
+    cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+    if cached != 0 or usage.get("completion_tokens") != 256 or len(times) < 2:
+        raise ValueError(f"Expected uncached streaming output of 256 tokens, got {usage}")
+    rate = usage.get("completion_tokens_per_second") or usage.get("generation_tokens_per_second")
+    prefill = usage["prompt_tokens_per_second"]
+    if not all(v and math.isfinite(v) and v > 0 for v in (rate, prefill, usage["prompt_tokens"])):
+        raise ValueError(f"Invalid server timing or token count in {usage}")
+    return dict(prefix=word, prompt_tokens=usage["prompt_tokens"], cached_tokens=cached,
+                completion_tokens=256, chunks=len(times), prefill_tps=prefill, decode_tps=rate,
+                first_text_s=times[0] - start, elapsed_s=elapsed,
+                text_sha256=hashlib.sha256("".join(text).encode()).hexdigest())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--model", help="Exact served model ID when the server lists aliases")
+    parser.add_argument("--repetitions", choices=(150, 400, 800), type=int, default=400)
+    args = parser.parse_args()
+    url = f"http://127.0.0.1:{args.port}/v1/"
+    with urlopen(url + "models", timeout=30) as response:
+        models = json.load(response)["data"]
+    ids = [entry["id"] for entry in models]
+    if args.model is None and len(ids) != 1:
+        parser.error(f"Specify --model from {ids}")
+    if args.model is not None and args.model not in ids:
+        parser.error(f"Unknown --model. Choose from {ids}")
+    model = args.model or ids[0]
+    rows = [measure(url, model, word, args.repetitions if i else 0)
+            for i, word in enumerate(WORDS)]
+    metrics = ("prefill_tps", "decode_tps", "first_text_s", "elapsed_s")
+    medians = {k: median(row[k] for row in rows[1:]) for k in metrics}
+    print(json.dumps(dict(model=model, repetitions=args.repetitions,
+                          warmup=rows[0], requests=rows[1:], medians=medians), indent=2))
+
+
+if __name__ == "__main__":
+    main()
