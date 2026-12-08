@@ -1,12 +1,12 @@
 {
-  "originHash" : "7ca0a0bdc7083d1d7f2e784e3b88be2b929a9911b7bc8bac1fd2866dd1a46cda",
+  "originHash" : "34a201b5cd9951ad5855894ecb4eb8a59a1e742d77dd0c4cbadf4453247f49c9",
   "pins" : [
     {
       "identity" : "afmkit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/scouzi1966/AFMKit.git",
       "state" : {
-        "revision" : "f1cc92c3784a7f1f6e817494e1ce8d92ea2dafd6"
+        "revision" : "3bb61d8bff86bd11bb6666767c98aa092e84d6fe"
       }
     },
     {
