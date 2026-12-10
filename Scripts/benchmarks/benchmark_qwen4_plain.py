@@ -2,7 +2,7 @@
 """Measure one local AFM or oMLX server. Start a fresh server for each run.
 
 Use the same Qwen4-35B-A3B-4bit snapshot for both engines. Disable thinking
-and speculative decoding at launch. A fresh server avoids prefix cache hits.
+and speculative decoding at launch. Use a fresh cache directory for each server.
 Run with --repetitions 150, 400 or 800 for the three reference lengths.
 """
 import argparse
@@ -20,10 +20,10 @@ LINE = "The quick brown fox jumps over the lazy dog.\n"
 WORDS = ("Warm", "Alpha", "Bravo", "Charlie")
 
 
-def measure(url, model, word, repetitions):
+def measure(url, model, word, repetitions, tokens=256):
     prompt = word + "\n" + LINE * repetitions + PROMPT
     body = dict(model=model, messages=[dict(role="user", content=prompt)],
-                temperature=0, max_tokens=256, stream=True,
+                temperature=0, max_tokens=tokens, stream=True,
                 stream_options=dict(include_usage=True),
                 chat_template_kwargs=dict(enable_thinking=False))
     request = Request(url + "chat/completions", json.dumps(body).encode(),
@@ -50,14 +50,14 @@ def measure(url, model, word, repetitions):
                     text.append(d["content"])
     elapsed = perf_counter() - start
     cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
-    if cached != 0 or usage.get("completion_tokens") != 256 or len(times) < 2:
-        raise ValueError(f"Expected uncached streaming output of 256 tokens, got {usage}")
+    if cached != 0 or usage.get("completion_tokens") != tokens or len(times) < 2:
+        raise ValueError(f"Expected uncached streaming output of {tokens} tokens, got {usage}")
     rate = usage.get("completion_tokens_per_second") or usage.get("generation_tokens_per_second")
     prefill = usage["prompt_tokens_per_second"]
     if not all(v and math.isfinite(v) and v > 0 for v in (rate, prefill, usage["prompt_tokens"])):
         raise ValueError(f"Invalid server timing or token count in {usage}")
     return dict(prefix=word, prompt_tokens=usage["prompt_tokens"], cached_tokens=cached,
-                completion_tokens=256, chunks=len(times), prefill_tps=prefill, decode_tps=rate,
+                completion_tokens=tokens, chunks=len(times), prefill_tps=prefill, decode_tps=rate,
                 first_text_s=times[0] - start, elapsed_s=elapsed,
                 text_sha256=hashlib.sha256("".join(text).encode()).hexdigest())
 
@@ -67,6 +67,8 @@ def main():
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--model", help="Exact served model ID when the server lists aliases")
     parser.add_argument("--repetitions", choices=(150, 400, 800), type=int, default=400)
+    parser.add_argument("--tokens", type=int, choices=(256, 512, 1024), default=256,
+                        help="Generated tokens per measured request. Warm-up stays at 256.")
     args = parser.parse_args()
     url = f"http://127.0.0.1:{args.port}/v1/"
     with urlopen(url + "models", timeout=30) as response:
@@ -77,11 +79,11 @@ def main():
     if args.model is not None and args.model not in ids:
         parser.error(f"Unknown --model. Choose from {ids}")
     model = args.model or ids[0]
-    rows = [measure(url, model, word, args.repetitions if i else 0)
+    rows = [measure(url, model, word, args.repetitions if i else 0, args.tokens if i else 256)
             for i, word in enumerate(WORDS)]
     metrics = ("prefill_tps", "decode_tps", "first_text_s", "elapsed_s")
     medians = {k: median(row[k] for row in rows[1:]) for k in metrics}
-    print(json.dumps(dict(model=model, repetitions=args.repetitions,
+    print(json.dumps(dict(model=model, repetitions=args.repetitions, tokens=args.tokens,
                           warmup=rows[0], requests=rows[1:], medians=medians), indent=2))
 
 
