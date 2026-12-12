@@ -123,6 +123,17 @@ for dependency in package.get("dependencies", []):
     if pin is None:
         fail(f"direct dependency {identity} is absent from Package.resolved")
     requirement = descriptor.get("requirement", {})
+    if identity == "afmkit" and "revision" in requirement:
+        # This single integration commit is allowed for source builds only.
+        development_sha = "541a2fb1675285a702de550bfdbb42f0ce67725d"
+        if os.getenv("AFM_RELEASE_MODE") == "1":
+            fail("release builds require a versioned AFMKit dependency")
+        if (requirement != {"revision": [development_sha]}
+                or pin["state"] != {"revision": development_sha}
+                or descriptor["location"] != {"remote": [{"urlString": pin["location"]}]}):
+            fail("unexpected AFMKit development dependency")
+    elif identity == "afmkit" and requirement != {"exact": ["0.1.18-rc.11"]}:
+        fail("afmkit must resolve the exact 0.1.18-rc.11 release")
     if "revision" in requirement:
         required_revision = requirement["revision"][0]
         if pin["state"]["revision"] != required_revision:
@@ -146,8 +157,6 @@ for identity, (expected_location, checkout_name) in provider_packages.items():
     pin = pins_by_identity[identity]
     if pin["location"] != expected_location:
         fail(f"{identity} release lock points at an unexpected source")
-    if pin["state"].get("version") != "0.1.18-rc.11":
-        fail(f"{identity} must resolve the exact 0.1.18-rc.11 release")
 
     checkout = Path(".build/checkouts") / checkout_name
     if not checkout.is_dir():
@@ -210,7 +219,7 @@ for line in declared_paths:
 PY
 
 if grep -ERn \
-  '@testable import (AFMKitCore|AFMKitMLX|AFMKitDwarfStar|AFMOpenAICompat|AFMKitApple|AFMKitEmbeddings|AFMKitSpeech|AFMKitSpeechSynthesis|AFMKitVision|AFMKitServices|AFMEvalKit)' \
+  '@testable import (AFMKitCore|AFMKitMLX|AFMKitDwarfStar|AFMOpenAICompat|AFMKitApple|AFMKitEmbeddings|AFMKitSpeech|AFMKitSpeechSynthesis|AFMKitVision|AFMKitServices|AFMKitMusic|AFMKitMusicMLX|AFMEvalKit)' \
   Tests --include='*.swift' >/dev/null; then
   fail "consumer tests reach into AFMKit provider internals"
 fi

@@ -18,14 +18,14 @@ let afmKitDependency: Package.Dependency
 if let localAFMKitPath = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WORKSPACE_PATH"],
    !localAFMKitPath.isEmpty {
     // Paired development consumes every product from one AFMKit checkout. The
-    // tracked release manifest remains exact-versioned.
+    // tracked manifest continues to use an immutable remote dependency.
     afmKitDependency = .package(name: "AFMKit", path: localAFMKitPath)
 } else {
-    // Integration pin for AFMKit #142. Restore an exact release before publishing.
+    // AFMKit #144 combines Qwen4, oQ, DFlash2 and ACE Music. Tag before publishing.
     // Bumping AFMKit is therefore one explicit, reviewable AFM change.
     afmKitDependency = .package(
         url: "https://github.com/scouzi1966/AFMKit.git",
-        revision: "f1cc92c3784a7f1f6e817494e1ce8d92ea2dafd6"
+        revision: "541a2fb1675285a702de550bfdbb42f0ce67725d"
     )
 }
 
@@ -220,6 +220,8 @@ let package = Package(
         .target(
             name: "AFMServer",
             dependencies: [
+                .product(name: "AFMKitMusic", package: "AFMKit"),
+                .product(name: "AFMKitMusicMLX", package: "AFMKit"),
                 "AFMKit",
                 .product(name: "AFMKitMLX", package: "AFMKit"),
                 .product(name: "AFMKitMLXImage", package: "AFMKit"),
@@ -284,6 +286,7 @@ let package = Package(
         .executableTarget(
             name: "AFMCLI",
             dependencies: [
+                .product(name: "AFMKitMusic", package: "AFMKit"),
                 "AFMKit",
                 "AFMTerminalUI",
                 .product(name: "AFMKitCore", package: "AFMKit"),
@@ -339,6 +342,7 @@ let package = Package(
         .testTarget(
             name: "MacLocalAPITests",
             dependencies: [
+                .product(name: "AFMKitMusic", package: "AFMKit"),
                 "AFMKit",
                 "AFMKitFoundationModels",
                 "AFMKitFoundationModels27",

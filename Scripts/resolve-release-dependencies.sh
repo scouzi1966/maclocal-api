@@ -98,6 +98,24 @@ run_authenticated() {
 
 for source in "${AFMKIT_RELEASE_SOURCES[@]}"; do
   IFS=$'\t' read -r AFMKIT_IDENTITY AFMKIT_URL AFMKIT_REVISION AFMKIT_VERSION <<< "$source"
+  if [[ -z "$AFMKIT_VERSION" ]]; then
+    # A development commit may no longer be the tip of main. Probe that exact
+    # object without fetching model assets or changing the consumer checkout.
+    if [[ "$AFMKIT_URL" != "https://github.com/scouzi1966/AFMKit.git" ||
+          ! "$AFMKIT_REVISION" =~ ^[0-9a-f]{40}$ || "${AFM_RELEASE_MODE:-0}" == 1 ]]; then
+      echo "[afmkit-auth] Invalid development pin or missing release version." >&2
+      exit 1
+    fi
+    probe="$AUTH_ROOT/dev-probe.git"
+    git init --bare --quiet "$probe"
+    if ! run_authenticated "$GIT_COMMAND" -C "$probe" fetch --quiet --no-tags --depth=1 \
+        --filter=tree:0 "$AFMKIT_URL" "$AFMKIT_REVISION" 2>/dev/null; then
+      echo "[afmkit-auth] Cannot read the exact provider dependency at $AFMKIT_URL. Check access or AFMKIT_READ_TOKEN." >&2
+      exit 1
+    fi
+    echo "[afmkit-auth] Verified development commit ${AFMKIT_REVISION:0:12}."
+    continue
+  fi
   AFMKIT_REMOTE_REFS="$(
     run_authenticated "$GIT_COMMAND" ls-remote --tags "$AFMKIT_URL" \
       "refs/tags/$AFMKIT_VERSION" \

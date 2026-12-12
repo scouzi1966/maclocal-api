@@ -376,6 +376,7 @@ struct MlxCommand: ParsableCommand {
           limitations:
             - Single-sequence inference only (one request at a time, queued)
             - Safetensors models use MLX; compatible DeepSeek V4 GGUF files auto-select DwarfStar
+            - mlx-community/Qwen4-35B-A3B-4bit has no embedded MTP head. Leave --mtp off until sidecar output parity is verified.
             - JSON mode uses prompt injection, not grammar-constrained decoding
             - Apple Silicon Mac required (M1/M2/M3/M4)
           typical_workflow:
@@ -393,7 +394,7 @@ struct MlxCommand: ParsableCommand {
           - vision model inference with images
         examples:
           - afm mlx -m Qwen/Qwen3-Coder-Next-4bit --port 9999
-          - afm mlx -m mlx-community/Qwen4-35B-A3B-4bit -s "Write a Swift hello world"
+          - afm mlx -m mlx-community/Qwen4-35B-A3B-4bit --no-think --max-tokens 256 -s "Write a Swift hello world"
           - afm mlx -m mlx-community/Llama-3.1-8B-Instruct-4bit --top-k 40 --min-p 0.05
           - afm mlx -m org/model -s "Explain quicksort" --temperature 0.7
           - afm mlx -m org/model --vlm --media photo.jpg -s "Describe this image"
@@ -2016,6 +2017,14 @@ struct MacLocalAPI: ParsableCommand {
             description: Extract text and tables from images/PDFs using Apple Vision OCR
             usage: afm vision -f <file> [--table]
             full_details: afm vision --help-json
+          music:
+            description: Generate a song with native ACE Music or the local service
+            usage: afm music [--ace-models <directory>] -s <prompt> -o <file.wav>
+            full_details: afm music --help
+          radio:
+            description: Play continuous jazz or record a finite set
+            usage: afm radio [--ace-models <directory>] [--bpm <tempo>]
+            full_details: afm radio --help
           speech:
             description: Transcribe audio to text and synthesize text to speech using Apple Speech/AVFoundation
             usage: afm speech transcribe -f <file> | afm speech synthesize <text> -o <file>
@@ -2025,7 +2034,11 @@ struct MacLocalAPI: ParsableCommand {
             usage: afm embed -m <model> [--port 9998]
             full_details: afm embed --list-models
         api_endpoints: [/v1/chat/completions, /v1/models, /v1/vision/ocr, /v1/embeddings, /health]
+        optional_api_endpoints: [/v1/audio/music]
         env_vars:
+          AFM_ACE_MUSIC_MODELS: Enable loopback music generation with a native ACE Music directory
+          AFM_ACE_MUSIC_PORT: Enable loopback music generation with a local ACE service instead
+          AFMKIT_MUSIC_BITS: Native ACE language model precision (4 or 8, default 4)
           MACAFM_MLX_MODEL_CACHE: Override model cache directory
           MACAFM_MLX_METALLIB: Override metallib path
           AFM_DEBUG: Enable debug logging (KVCache, tool calls, timing)
@@ -2112,6 +2125,14 @@ struct RootCommand: ParsableCommand {
             description: Extract text and tables from images/PDFs using Apple Vision OCR
             usage: afm vision -f <file> [--table]
             full_details: afm vision --help-json
+          music:
+            description: Generate a song with native ACE Music or the local service
+            usage: afm music [--ace-models <directory>] -s <prompt> -o <file.wav>
+            full_details: afm music --help
+          radio:
+            description: Play continuous jazz or record a finite set
+            usage: afm radio [--ace-models <directory>] [--bpm <tempo>]
+            full_details: afm radio --help
           speech:
             description: Transcribe audio to text and synthesize text to speech using Apple Speech/AVFoundation
             usage: afm speech transcribe -f <file> | afm speech synthesize <text> -o <file>
@@ -2121,7 +2142,11 @@ struct RootCommand: ParsableCommand {
             usage: afm embed -m <model> [--port 9998]
             full_details: afm embed --list-models
         api_endpoints: [/v1/chat/completions, /v1/models, /v1/vision/ocr, /v1/embeddings, /health]
+        optional_api_endpoints: [/v1/audio/music]
         env_vars:
+          AFM_ACE_MUSIC_MODELS: Enable loopback music generation with a native ACE Music directory
+          AFM_ACE_MUSIC_PORT: Enable loopback music generation with a local ACE service instead
+          AFMKIT_MUSIC_BITS: Native ACE language model precision (4 or 8, default 4)
           MACAFM_MLX_MODEL_CACHE: Override model cache directory
           MACAFM_MLX_METALLIB: Override metallib path
           AFM_DEBUG: Enable debug logging (KVCache, tool calls, timing)
@@ -2187,7 +2212,7 @@ struct RootCommand: ParsableCommand {
             MlxCommand.self, MLXConvertCommand.self, MLXAlignExecutorCommand.self,
             DwarfStarBenchmarkCommand.self,
             VisionCommand.self,
-            SpeechCommand.self, EmbeddingsCommand.self,
+            MusicCommand.self, RadioCommand.self, SpeechCommand.self, EmbeddingsCommand.self,
         ]
     )
 
@@ -2486,6 +2511,30 @@ if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "__tui-preview
         }
     } catch {
         SpeechCommand.exit(withError: error)
+    }
+} else if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "radio" {
+    RadioCommand.launch(Array(CommandLine.arguments.dropFirst(2)))
+} else if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "music" {
+    let args = Array(CommandLine.arguments.dropFirst(2))
+    do {
+        let cmd = try MusicCommand.parse(args)
+        let group = DispatchGroup()
+        let errorBox = SendableBox<Error?>(nil)
+        group.enter()
+        Task.detached {
+            do {
+                try await cmd.run()
+            } catch {
+                errorBox.value = error
+            }
+            group.leave()
+        }
+        group.wait()
+        if let error = errorBox.value {
+            throw error
+        }
+    } catch {
+        MusicCommand.exit(withError: error)
     }
 } else if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "vision" {
     let args = Array(CommandLine.arguments.dropFirst(2))
