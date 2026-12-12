@@ -251,6 +251,7 @@ afm mlx -m Qwen3-Coder-Next-4bit --openclaw-config
 | `POST` | `/v1/embeddings` | Apple NaturalLanguage embeddings for RAG and semantic search |
 | `POST` | `/v1/vision/ocr` | OCR, tables, barcodes, classification, saliency, and PDFs |
 | `POST` | `/v1/audio/transcriptions` | On-device speech-to-text |
+| `POST` | `/v1/audio/music` | Opt-in ACE Music V1 Flash generation via the local MLX service |
 | `POST` | `/v1/audio/speech` | Text-to-speech using installed Apple voices |
 | `POST` | `/v1/images/generations` | FLUX.2 Klein text-to-image with base64 PNG output |
 | `POST` | `/v1/images/edits` | Multipart FLUX.2 Klein reference-image editing |
@@ -263,6 +264,34 @@ afm mlx -m Qwen3-Coder-Next-4bit --openclaw-config
 | `GET` | `/docs` | Interactive API reference served by AFM |
 
 AFM also implements OpenAI-style file and batch-job endpoints under `/v1/files` and `/v1/batches` when the MLX batch service is active.
+
+## Local music generation
+
+Start the [official ACE Music V1 Flash service](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md) on Apple silicon. Its MLX runtime and [model weights](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash) are separate downloads under their respective licenses. AFM does not install them. The service stores sessions in its own library.
+
+~~~sh
+acemusic service start --backend mlx
+acemusic ps
+afm music -m ACE-Music/ACE-Music-V1-Flash -s "Jazz piano with brushed drums" --duration 30 --seed 7 -o piano.flac
+~~~
+
+Use `--lyrics` for vocals. The CLI chooses WAV, FLAC or MP3 from the filename and refuses to overwrite files. If the service uses a different port, supply `--ace-port` or set `AFM_ACE_MUSIC_PORT`. The default CLI port is 23765.
+
+To enable music discovery and generation on a loopback AFM server, set the service port explicitly. The server rejects browser-originated requests. It accepts one generation at a time and returns audio when the song completes.
+
+~~~sh
+AFM_ACE_MUSIC_PORT=23765 afm --hostname 127.0.0.1 --port 9999
+~~~
+
+From another terminal, send a JSON request.
+
+~~~sh
+curl --fail http://127.0.0.1:9999/v1/audio/music -H 'Content-Type: application/json' \
+  -d '{"model":"ACE-Music/ACE-Music-V1-Flash","prompt":"Gentle piano","lyrics":"","duration":15,"seed":42,"response_format":"wav"}' \
+  -o piano.wav
+~~~
+
+Only `prompt` is required. The duration is 0.08 to 600 seconds and defaults to 30. The default output is WAV. Allow time for generation. If a client disconnects or polling times out, check the ACE Music library before retrying because the song may still be running.
 
 ## Apple-native tools
 

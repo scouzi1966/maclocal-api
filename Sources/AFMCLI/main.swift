@@ -1,3 +1,6 @@
+Warning: truncated output (original token count: 34959)
+Total output lines: 3075
+
 import AFMKit
 import AFMKitCore
 import AFMKitDwarfStar
@@ -1179,460 +1182,7 @@ struct MlxCommand: ParsableCommand {
         let normalized = mlxRuntime.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard let requested = MLXRuntimeBackend(rawValue: normalized) else {
             throw ValidationError(
-                "--mlx-runtime must be one of: \(MLXRuntimeBackend.allCases.map(\.rawValue).joined(separator: ", "))")
-        }
-        guard requested != .mlx else { return .mlx }
-
-        let path = localModelPath(model)
-        // Hugging Face snapshots expose model files as symlinks into blobs.
-        // Classify the resolved target so a cached GGUF is not mistaken for MLX.
-        let modelURL = URL(fileURLWithPath: path).resolvingSymlinksInPath()
-        let resourceValues = try? modelURL.resourceValues(
-            forKeys: [.isDirectoryKey, .isRegularFileKey])
-        guard resourceValues?.isDirectory != true else {
-            if requested == .dwarfstar {
-                throw ValidationError(
-                    "--mlx-runtime dwarfstar requires a native DwarfStar GGUF file; AFM checkpoint directories use MLX")
-            }
-            return .mlx
-        }
-        guard resourceValues?.isRegularFile == true else {
-            if requested == .dwarfstar {
-                throw ValidationError(
-                    "--mlx-runtime dwarfstar requires a local compatible GGUF file")
-            }
-            return .mlx
-        }
-        guard AFMDwarfStarCheckpointCatalog.isDwarfStarCompatibleGGUF(at: modelURL) else {
-            if requested == .dwarfstar {
-                let architecture = AFMDwarfStarCheckpointCatalog.ggufArchitecture(at: modelURL)
-                    ?? "unreadable"
-                throw ValidationError(
-                    "DwarfStar does not support GGUF architecture \(architecture)")
-            }
-            return .mlx
-        }
-        if requested == .auto {
-            print(
-                "[Runtime] Auto-selected DwarfStar over MLX: "
-                    + "GGUF metadata declares general.architecture=deepseek4."
-            )
-        } else {
-            print("[Runtime] Selected DwarfStar for compatible raw GGUF.")
-        }
-        return .dwarfstar
-    }
-
-    private func resolveRemoteDwarfStarModelIfNeeded(_ model: String) throws -> String {
-        let requested = mlxRuntime.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard requested != MLXRuntimeBackend.mlx.rawValue else { return model }
-        let localPath = localModelPath(model)
-        let obviousLocalPrefixes = ["/", "~/", "./", "../"]
-        let looksLocal = obviousLocalPrefixes.contains { model.hasPrefix($0) }
-        let repositoryComponents = model.split(separator: "/", omittingEmptySubsequences: false)
-        let looksLikeRepositoryID = !looksLocal
-            && repositoryComponents.count == 2
-            && repositoryComponents.allSatisfy { !$0.isEmpty }
-        guard !FileManager.default.fileExists(atPath: localPath), looksLikeRepositoryID else {
-            if ggufFile != nil {
-                throw ValidationError("--gguf-file requires a Hugging Face repository ID")
-            }
-            return model
-        }
-
-        let group = DispatchGroup()
-        let result = SendableBox<Result<URL, Error>?>(nil)
-        let loadReporter = MLXLoadReporter(
-            modelID: model,
-            loadingLabel: "Resolving remote DwarfStar model")
-        loadReporter.start()
-        group.enter()
-        Task.detached {
-            do {
-                let resolver = AFMDwarfStarHubResolver()
-                result.value = .success(try await resolver.resolve(
-                    repositoryID: model,
-                    requestedPath: ggufFile,
-                    progress: { loadReporter.updateDownload($0) }))
-            } catch {
-                result.value = .failure(error)
-            }
-            group.leave()
-        }
-        group.wait()
-
-        switch result.value {
-        case .success(let url):
-            loadReporter.finish(success: true)
-            print("[Runtime] Hugging Face GGUF resolved: \(model) -> \(url.lastPathComponent)")
-            return url.path
-        case .failure(let error as AFMDwarfStarHubSelectionError):
-            if requested == MLXRuntimeBackend.auto.rawValue,
-               case .noModelGGUF = error,
-               ggufFile == nil {
-                loadReporter.finish(success: true)
-                return model
-            }
-            loadReporter.finish(success: false, errorMessage: error.localizedDescription)
-            throw error
-        case .failure(let error):
-            loadReporter.finish(success: false, errorMessage: error.localizedDescription)
-            throw error
-        case .none:
-            loadReporter.finish(success: false, errorMessage: "resolver returned no result")
-            throw ValidationError("Hugging Face GGUF resolution ended without a result")
-        }
-    }
-
-    private func localModelPath(_ model: String) -> String {
-        let expanded = NSString(string: model).expandingTildeInPath
-        if expanded.hasPrefix("/") {
-            return URL(fileURLWithPath: expanded).standardizedFileURL.path
-        }
-        let cwd = ProcessInfo.processInfo.environment["PWD"]
-            ?? FileManager.default.currentDirectoryPath
-        return URL(fileURLWithPath: cwd, isDirectory: true)
-            .appendingPathComponent(expanded)
-            .standardizedFileURL.path
-    }
-
-    private func runDwarfStar(
-        checkpointPath: String,
-        advertisedModelID: String,
-        modelStore: AFMMLXModelStore,
-        chatTemplateKwargs: [String: Any],
-        forceDisableThinking: Bool,
-        defaultGuidedJsonSchema: ResponseFormat?
-    ) throws {
-        if !media.isEmpty || vlm {
-            throw ValidationError("The DwarfStar runtime currently supports text input only")
-        }
-        if kvBits != nil || mtp || eagle3 != nil {
-            throw ValidationError(
-                "KV quantization and speculative decoding are unavailable in the DwarfStar runtime")
-        }
-        if repetitionPenalty != nil || presencePenalty != nil || guidedJson != nil {
-            throw ValidationError(
-                "Repetition/presence penalties and guided JSON are unavailable in the DwarfStar runtime")
-        }
-        guard (1...16).contains(dsparkDraftTokens) else {
-            throw ValidationError("--dspark-draft-tokens must be between 1 and 16")
-        }
-        guard (0...1).contains(dsparkConfidenceThreshold) else {
-            throw ValidationError("--dspark-confidence must be between 0 and 1")
-        }
-        let residentSessions = max(1, concurrent ?? 1)
-        let resolvedDSparkPath = dsparkSupportPath.map(localModelPath)
-
-        let modelID = advertisedModelID
-        if openclawConfig {
-            printOpenClawConfig(
-                model: modelID,
-                hostname: hostname,
-                port: port ?? 9999,
-                modelStore: modelStore)
-            return
-        }
-        if verbose {
-            print("Selected inference runtime: dwarfstar (fixed Metal schedule)")
-            print("DwarfStar GGUF: \(checkpointPath)")
-            if let resolvedDSparkPath {
-                print("DSpark support: \(resolvedDSparkPath) (draft=\(dsparkDraftTokens), confidence=\(dsparkConfidenceThreshold), strict=\(dsparkStrict))")
-            }
-        }
-
-        if let prompt = singlePrompt {
-            try runSinglePrompt(
-                prompt,
-                modelID: modelID,
-                chatTemplateKwargs: chatTemplateKwargs,
-                runtimeBackend: .dwarfstar,
-                modelPath: checkpointPath)
-            return
-        }
-        if let stdinContent = try readFromStdin() {
-            try runSinglePrompt(
-                stdinContent,
-                modelID: modelID,
-                chatTemplateKwargs: chatTemplateKwargs,
-                runtimeBackend: .dwarfstar,
-                modelPath: checkpointPath)
-            return
-        }
-
-        let explicitPort = port != nil
-        let chosenPort: Int
-        if let port {
-            chosenPort = port
-        } else if isPortAvailable(9999) {
-            chosenPort = 9999
-        } else {
-            chosenPort = try findEphemeralPort()
-            print("Port 9999 is busy, using ephemeral port \(chosenPort)")
-        }
-        let telegramConfiguration = try makeTelegramConfiguration(
-            rawBotToken: telegramBotToken,
-            rawAllowlist: telegramAllow,
-            hostname: hostname,
-            port: chosenPort,
-            modelID: modelID,
-            instructions: instructions,
-            verbose: verbose || veryVerbose || vv,
-            replyFormat: telegramFormat ?? .markdown,
-            requirePrefix: telegramRequirePrefix)
-
-        let model = AnyAFMModel(AFMDwarfStarModel(
-            modelID: AFMModelID(rawValue: modelID),
-            modelPath: checkpointPath,
-            configuration: AFMDwarfStarRuntimeConfiguration(
-                contextWindow: 32_768,
-                dsparkSupportPath: resolvedDSparkPath,
-                dsparkDraftTokens: dsparkDraftTokens,
-                dsparkConfidenceThreshold: dsparkConfidenceThreshold,
-                dsparkStrict: dsparkStrict,
-                enablePrefixCaching: enablePrefixCaching,
-                maxConcurrent: residentSessions
-            )))
-        let defaultChatTemplateKwargs = chatTemplateKwargs.isEmpty
-            ? nil
-            : chatTemplateKwargs.mapValues { AnyCodable($0) }
-        let serverFailure = Mutex<(any Error)?>(nil)
-        _ = Task {
-            do {
-                _ = try await model.load(progress: nil)
-                let server = try await Server(
-                    port: chosenPort,
-                    hostname: hostname,
-                    verbose: verbose,
-                    veryVerbose: veryVerbose || vv,
-                    trace: vv,
-                    streamingEnabled: !noStreaming,
-                    instructions: instructions,
-                    temperature: temperature,
-                    stop: stop,
-                    webuiEnabled: webui,
-                    gatewayEnabled: false,
-                    prewarmEnabled: false,
-                    telegramConfiguration: telegramConfiguration,
-                    defaultGuidedJsonSchema: defaultGuidedJsonSchema,
-                    defaultChatTemplateKwargs: defaultChatTemplateKwargs,
-                    forceDisableThinking: forceDisableThinking,
-                    mlxModelID: modelID,
-                    afmModel: model,
-                    mlxTopP: topP,
-                    mlxMaxTokens: maxTokens,
-                    mlxRawOutput: raw,
-                    mlxTopK: topK,
-                    mlxMinP: minP,
-                    mlxSeed: seed,
-                    mlxMaxLogprobs: maxLogprobs,
-                    contextWindow: 32_768,
-                    rateLimitRequests: rateLimitRequests,
-                    rateLimitWindowSeconds: rateLimitWindow)
-                globalServer = server
-                if !explicitPort && chosenPort != 9999 {
-                    print("DwarfStar API URL: http://\(hostname):\(chosenPort)")
-                }
-                try await server.start()
-            } catch {
-                serverFailure.withLock { $0 = error }
-                shouldKeepRunning = false
-            }
-        }
-
-        let runLoop = RunLoop.current
-        signal(SIGINT, handleShutdown)
-        signal(SIGTERM, handleShutdown)
-        while shouldKeepRunning && runLoop.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1)) {}
-        if let error = serverFailure.withLock({ $0 }) { throw error }
-        print("Server shutdown complete.")
-    }
-
-    private func runSinglePrompt(
-        _ prompt: String,
-        modelID: String,
-        mediaPaths: [String] = [],
-        chatTemplateKwargs: [String: Any] = [:],
-        runtimeBackend: MLXRuntimeBackend = .mlx,
-        modelPath: String? = nil
-    ) throws {
-        let group = DispatchGroup()
-        let output = SendableBox<Result<AFMResponse, Error>?>(nil)
-        // In single-prompt mode, suppress ALL output (stdout + stderr) during model loading
-        // and generation. Only the final response goes to stdout. --verbose overrides this.
-        let stdoutFD = dup(STDOUT_FILENO)
-        let stderrFD = dup(STDERR_FILENO)
-        let quietMode = !verbose && !veryVerbose && !vv
-        if stdoutFD == -1 {
-            throw ValidationError("Failed to save stdout for single-prompt mode")
-        }
-        if quietMode {
-            let devNull = open("/dev/null", O_WRONLY)
-            if devNull != -1 {
-                dup2(devNull, STDOUT_FILENO)
-                dup2(devNull, STDERR_FILENO)
-                close(devNull)
-            }
-        } else {
-            // Verbose: redirect stdout to stderr so only the response goes to stdout
-            dup2(STDERR_FILENO, STDOUT_FILENO)
-        }
-        let encodedChatTemplateKwargs = chatTemplateKwargs.isEmpty
-            ? nil
-            : try Self.afmJSONValue(from: chatTemplateKwargs)
-        group.enter()
-        Task {
-            let engine: AFMEngine
-            do {
-                if runtimeBackend == .dwarfstar {
-                    let registry = AFMProviderRegistry()
-                    try registry.register(AFMDwarfStarProviderFactory())
-                    engine = try AFMEngine(
-                        providerID: AFMDwarfStarProviderFactory.providerID,
-                        modelID: AFMModelID(rawValue: modelID),
-                        configuration: AFMProviderConfiguration(values: [
-                            "modelPath": .string(modelPath ?? modelID),
-                            "contextWindow": .integer(32_768),
-                            "dsparkSupportPath": self.dsparkSupportPath
-                                .map { .string(self.localModelPath($0)) } ?? .null,
-                            "dsparkDraftTokens": .integer(self.dsparkDraftTokens),
-                            "dsparkConfidenceThreshold": .number(self.dsparkConfidenceThreshold),
-                            "dsparkStrict": .bool(self.dsparkStrict),
-                            "enablePrefixCaching": .bool(self.enablePrefixCaching),
-                            "maxConcurrent": .integer(max(1, self.concurrent ?? 1))
-                        ]),
-                        registry: registry)
-                } else {
-                    engine = AFMEngine(
-                        backend: .mlx(modelID: modelID),
-                        config: EngineConfig(
-                    instructions: self.instructions,
-                    kvBits: self.kvBits,
-                    enablePrefixCaching: self.enablePrefixCaching,
-                    mlxKernels: self.mlxKernels,
-                    qwenNGramResidency: self.qwenNGramResidency,
-                    mtpEnabled: self.mtp,
-                    mtpDepth: self.mtpDepth,
-                    mtpModelID: self.mtpModel,
-                    eagle3DrafterPath: self.eagle3,
-                    enableGrammarConstraints: self.enableGrammarConstraints,
-                    toolCallParser: self.toolCallParser,
-                    prefillStepSize: self.prefillStepSize,
-                    kvEvictionPolicy: self.kvEviction ?? "none",
-                    fixToolArguments: self.fixToolArgs,
-                    forceVLM: self.vlm || !mediaPaths.isEmpty,
-                    cacheProfilePath: self.cacheProfilePath,
-                    trace: self.vv,
-                    gpuCapturePath: self.gpuCapture,
-                    gpuTraceDuration: self.gpuTrace,
-                    gpuProfile: self.gpuProfile || self.gpuProfileBw,
-                    gpuProfileBandwidth: self.gpuProfileBw
-                        ))
-                }
-            } catch {
-                output.value = .failure(error)
-                group.leave()
-                return
-            }
-            do {
-                // Pre-load with progress bar (downloads if needed)
-                let loadReporter = MLXLoadReporter(modelID: modelID)
-                loadReporter.start()
-                _ = try await engine.load(
-                    progress: { fraction in
-                        let progress = Progress(totalUnitCount: 1_000)
-                        progress.completedUnitCount = Int64(fraction * 1_000)
-                        loadReporter.updateDownload(progress)
-                    }
-                )
-                loadReporter.finish(success: true)
-
-                var messages = [Message]()
-                if !self.instructions.isEmpty {
-                    messages.append(Message(role: "system", content: self.instructions))
-                }
-
-                if mediaPaths.isEmpty {
-                    messages.append(Message(role: "user", content: prompt))
-                } else {
-                    // Build multipart message with text + media references
-                    var parts: [ContentPart] = [ContentPart(type: "text", text: prompt, image_url: nil)]
-                    for path in mediaPaths {
-                        let fileURL = URL(fileURLWithPath: path)
-                        parts.append(ContentPart(
-                            type: "image_url",
-                            text: nil,
-                            image_url: ImageURL(
-                                url: try AFMMLXMediaSecurityPolicy.trustedLocalMediaDataURL(fileURL),
-                                detail: nil
-                            )
-                        ))
-                    }
-                    messages.append(Message(role: "user", content: .parts(parts)))
-                }
-                var responseFormat: ResponseFormat? = nil
-                if let guidedJson = self.guidedJson {
-                    let schema = try parseGuidedJsonSchema(guidedJson)
-                    responseFormat = ResponseFormat(type: "json_schema", jsonSchema: schema)
-                }
-                let requestTools = try Self.parseToolsJSON(self.toolsJson)
-                let stopSequences: [String]? = stop.map { $0.split(separator: ",").map { String($0.trimmingCharacters(in: .whitespaces)) } }
-                var metadata: [String: AFMJSONValue] = [:]
-                if let encodedChatTemplateKwargs {
-                    metadata["chatTemplateKwargs"] = encodedChatTemplateKwargs
-                }
-                let res = try await engine.respond(
-                    to: messages,
-                    GenerationConfig(
-                    temperature: temperature,
-                    maxTokens: maxTokens,
-                    topP: topP,
-                    topK: topK,
-                    minP: minP,
-                    repetitionPenalty: repetitionPenalty,
-                    presencePenalty: presencePenalty,
-                    seed: seed,
-                    logprobs: maxLogprobs != nil,
-                    topLogprobs: maxLogprobs,
-                    stop: stopSequences,
-                    tools: requestTools,
-                    responseFormat: responseFormat,
-                    metadata: metadata
-                    )
-                )
-                output.value = .success(res)
-            } catch {
-                MLXLoadReporter.finishActiveWithError(error.localizedDescription)
-                output.value = .failure(error)
-            }
-            await engine.unload()
-            group.leave()
-        }
-        group.wait()
-        fflush(stdout)
-        fflush(stderr)
-        // Restore stdout (and stderr if we suppressed it)
-        dup2(stdoutFD, STDOUT_FILENO)
-        close(stdoutFD)
-        if stderrFD != -1 {
-            dup2(stderrFD, STDERR_FILENO)
-            close(stderrFD)
-        }
-
-        switch output.value {
-        case .success(let response):
-            if json {
-                try printJSONResponse(response, modelID: modelID)
-                return
-            }
-            if raw {
-                if let reasoning = response.reasoningContent, !reasoning.isEmpty {
-                    print("<think>\(reasoning)</think>\(response.content)")
-                } else {
-                    print(response.content)
-                }
-            } else {
-                if response.content.isEmpty,
+                "--mlx-runtime must be one of: \(MLXRuntimeBackend.allCases.map(\.rawValue).joined(separato…4959 tokens truncated…tent.isEmpty,
                    response.reasoningContent?.isEmpty == false {
                     print("(no visible response — model used all tokens for reasoning. Try increasing --max-tokens)")
                     return
@@ -2016,6 +1566,10 @@ struct MacLocalAPI: ParsableCommand {
             description: Extract text and tables from images/PDFs using Apple Vision OCR
             usage: afm vision -f <file> [--table]
             full_details: afm vision --help-json
+          music:
+            description: Generate music using the local ACE Music V1 Flash MLX service
+            usage: afm music -s <prompt> -o <file.wav>
+            full_details: afm music --help
           speech:
             description: Transcribe audio to text and synthesize text to speech using Apple Speech/AVFoundation
             usage: afm speech transcribe -f <file> | afm speech synthesize <text> -o <file>
@@ -2112,6 +1666,10 @@ struct RootCommand: ParsableCommand {
             description: Extract text and tables from images/PDFs using Apple Vision OCR
             usage: afm vision -f <file> [--table]
             full_details: afm vision --help-json
+          music:
+            description: Generate music using the local ACE Music V1 Flash MLX service
+            usage: afm music -s <prompt> -o <file.wav>
+            full_details: afm music --help
           speech:
             description: Transcribe audio to text and synthesize text to speech using Apple Speech/AVFoundation
             usage: afm speech transcribe -f <file> | afm speech synthesize <text> -o <file>
@@ -2187,7 +1745,7 @@ struct RootCommand: ParsableCommand {
             MlxCommand.self, MLXConvertCommand.self, MLXAlignExecutorCommand.self,
             DwarfStarBenchmarkCommand.self,
             VisionCommand.self,
-            SpeechCommand.self, EmbeddingsCommand.self,
+            MusicCommand.self, SpeechCommand.self, EmbeddingsCommand.self,
         ]
     )
 
@@ -2486,6 +2044,28 @@ if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "__tui-preview
         }
     } catch {
         SpeechCommand.exit(withError: error)
+    }
+} else if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "music" {
+    let args = Array(CommandLine.arguments.dropFirst(2))
+    do {
+        let cmd = try MusicCommand.parse(args)
+        let group = DispatchGroup()
+        let errorBox = SendableBox<Error?>(nil)
+        group.enter()
+        Task.detached {
+            do {
+                try await cmd.run()
+            } catch {
+                errorBox.value = error
+            }
+            group.leave()
+        }
+        group.wait()
+        if let error = errorBox.value {
+            throw error
+        }
+    } catch {
+        MusicCommand.exit(withError: error)
     }
 } else if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "vision" {
     let args = Array(CommandLine.arguments.dropFirst(2))
