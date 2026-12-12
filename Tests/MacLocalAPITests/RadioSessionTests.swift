@@ -27,7 +27,7 @@ final class RadioSessionTests: XCTestCase {
     }
 
     func testCarryAndBackupLoopStayBounded() throws {
-        var stream = RadioStream(bpm: 120)
+        var stream = RadioStream(bpm: 120, bars: 16)
         let count = 8 * 48000 * 2
         let section = [Float](repeating: 0.25, count: count * 4)
         let a = try stream.append(section, last: false)
@@ -39,6 +39,17 @@ final class RadioSessionTests: XCTestCase {
         XCTAssertEqual(b.last, 0)
         XCTAssertEqual(b.count, section.count)
         XCTAssertTrue(stream.vamp.isEmpty)
+    }
+
+    func testEarlyReleasePreservesTheScoreClockAndOverrunIsTrimmed() throws {
+        var stream = RadioStream(bpm: 120, bars: 16)
+        let second = 48000 * 2
+        let input = [Float](repeating: 0.25, count: second * 32)
+        XCTAssertThrowsError(try stream.append(Array(input.dropLast(5 * second)), last: false))
+        let a = try stream.append(Array(input.dropLast(2 * second)), last: false)
+        let b = try stream.append(input + Array(input.prefix(second)), last: true)
+        XCTAssertEqual(a.count, 24 * second)
+        XCTAssertEqual(b.count, 32 * second)
     }
 
     func testOnlyNewMatchingDisposableSessionsAreRemoved() async throws {

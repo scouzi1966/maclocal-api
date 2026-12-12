@@ -58,7 +58,7 @@ struct RadioCommand: AsyncParsableCommand {
 
         let base = seed ?? UInt32.random(in: .min ... .max)
         var score = RadioScore(seed: base, bpm: bpm, bars: bars, overlap: RadioStream.overlap)
-        var stream = RadioStream(bpm: bpm)
+        var stream = RadioStream(bpm: bpm, bars: bars)
         let service = ACEMusic(port: port)
         let player = try RadioPlayer(muted: muted, output: output)
         defer { player.stop() }
@@ -86,7 +86,25 @@ struct RadioCommand: AsyncParsableCommand {
             let ready = OSAllocatedUnfairLock(initialState: false)
             let job = Task.detached {
                 defer { ready.withLock { $0 = true } }
-                return try await service.radioSection(prompt: caption, score: part, duration: duration, seed: take)
+                var attempt: UInt32 = 0
+                while true {
+                    try Task.checkCancellation()
+                    do {
+                        let audio = try await service.radioSection(prompt: caption, score: part, duration: duration,
+                                                                   seed: take &+ (attempt &* 0x9e3779b9))
+                        let actual = Double(audio.count) / 96000
+                        guard actual + 480.0 / Double(bpm) >= duration else {
+                            throw ACEMusic.Failure.badAudio
+                        }
+                        if abs(actual - duration) > 0.25 {
+                            Self.report("ACE rendered \(actual)s for a \(duration)s score • adjusting shared bars")
+                        }
+                        return audio
+                    } catch ACEMusic.Failure.badAudio where attempt < 2 {
+                        attempt += 1
+                        Self.report("Incomplete ACE take • rendering the same bars again (\(attempt)/2)")
+                    }
+                }
             }
             let pcm: [Float]
             do {

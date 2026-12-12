@@ -28,7 +28,7 @@ enum RadioPCM {
                     guard u16(offset + 12) == 2 * width else { throw invalid }
                 } else if id == 0x61746164 { // data
                     guard width > 0, size > 0, size.isMultiple(of: 2 * width),
-                          abs(Double(size / (2 * width)) / 48000 - seconds) <= 0.25 else { throw invalid }
+                          abs(Double(size / (2 * width)) / 48000 - seconds) <= max(0.25, seconds / 8) else { throw invalid }
                     var pcm = [Float](repeating: 0, count: size / width)
                     for i in pcm.indices {
                         let p = offset + i * width
@@ -54,18 +54,26 @@ public struct RadioStream: Sendable {
     public static let overlap = 4
     private let bpm: Int
     private let count: Int
+    private let expected: Int
     private var tail: [Float] = []
     public private(set) var vamp: [Float] = []
 
-    public init(bpm: Int) {
-        precondition((70...160).contains(bpm))
+    public init(bpm: Int, bars: Int) {
+        precondition((70...160).contains(bpm) && (16...48).contains(bars))
         self.bpm = bpm
+        expected = Int((Double(Self.rate * 240 * bars) / Double(bpm)).rounded()) * 2
         count = Int((Double(Self.rate * 240 * Self.overlap) / Double(bpm)).rounded()) * 2
     }
 
     public mutating func append(_ section: [Float], last: Bool) throws -> [Float] {
-        guard section.count >= 3 * count, section.count.isMultiple(of: 2) else { throw ACEMusic.Failure.badAudio }
-        var joined = RadioJoin.merge(tail: tail, next: section, bpm: bpm,
+        // ACE treats duration as a target. Hold from the actual score boundary,
+        // even if the final note releases early. Require two shared bars.
+        guard section.count >= expected - count / 2, section.count.isMultiple(of: 2) else {
+            throw ACEMusic.Failure.badAudio
+        }
+        let take = section.count > expected ? Array(section.prefix(expected)) : section
+        let carry = count - (expected - take.count)
+        var joined = RadioJoin.merge(tail: tail, next: take, bpm: bpm,
                                      overlapBars: Self.overlap, sampleRate: Self.rate)
         if tail.isEmpty { Self.fade(&joined, frames: 2400, opening: true) }
         if last {
@@ -73,8 +81,8 @@ public struct RadioStream: Sendable {
             tail = []
             vamp = []
         } else {
-            tail = Array(joined.suffix(count))
-            joined.removeLast(count)
+            tail = Array(joined.suffix(carry))
+            joined.removeLast(carry)
             // A short loop, only when a late render would otherwise cause silence.
             // Blend into the natural continuation at the start of each extra pass.
             vamp = Array(joined.suffix(count))
