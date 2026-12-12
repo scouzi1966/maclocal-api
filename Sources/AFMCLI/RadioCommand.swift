@@ -12,8 +12,8 @@ struct RadioCommand: AsyncParsableCommand {
         discussion: """
         afm radio -s "Smoky jazz club, warm and mellow" --bpm 96
         afm radio --seed 1966 --sections 3 --output set.wav
-        Wait for two sections to buffer. Press Ctrl-C to stop. Each temporary ACE take is
-        discarded after download. Use afm music for a standalone song.
+        Wait for two sections to buffer. Press Ctrl-C to stop. Use --ace-models for native
+        generation or --ace-port for the loopback service. Use afm music for a standalone song.
         """)
 
     @Option(name: [.customShort("s"), .long], help: "Describe the sound of the quartet.")
@@ -47,7 +47,9 @@ struct RadioCommand: AsyncParsableCommand {
         case .vamp:
             line = "Waiting for ACE • repeating four bars"
         case let .queued(section, role, seconds, renderTime):
-            line = "Section \(section) • \(role) • \(Int(seconds.rounded()))s queued • \(renderTime.components.seconds)s render"
+            let elapsed = Double(renderTime.components.seconds) + Double(renderTime.components.attoseconds) / 1e18
+            let timing = String(format: "%.2fs queued • %.2fs render", seconds, elapsed)
+            line = "Section \(section) • \(role) • \(timing)"
         case let .playing(muted):
             line = muted ? "Playing muted" : "Playing • Ctrl-C to stop"
         case let .completed(sections, repeats, underruns):

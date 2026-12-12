@@ -2017,9 +2017,13 @@ struct MacLocalAPI: ParsableCommand {
             usage: afm vision -f <file> [--table]
             full_details: afm vision --help-json
           music:
-            description: Generate music using the local ACE Music V1 Flash MLX service
-            usage: afm music -s <prompt> -o <file.wav>
+            description: Generate a song with native ACE Music or the local service
+            usage: afm music [--ace-models <directory>] -s <prompt> -o <file.wav>
             full_details: afm music --help
+          radio:
+            description: Play continuous jazz or record a finite set
+            usage: afm radio [--ace-models <directory>] [--bpm <tempo>]
+            full_details: afm radio --help
           speech:
             description: Transcribe audio to text and synthesize text to speech using Apple Speech/AVFoundation
             usage: afm speech transcribe -f <file> | afm speech synthesize <text> -o <file>
@@ -2117,9 +2121,13 @@ struct RootCommand: ParsableCommand {
             usage: afm vision -f <file> [--table]
             full_details: afm vision --help-json
           music:
-            description: Generate music using the local ACE Music V1 Flash MLX service
-            usage: afm music -s <prompt> -o <file.wav>
+            description: Generate a song with native ACE Music or the local service
+            usage: afm music [--ace-models <directory>] -s <prompt> -o <file.wav>
             full_details: afm music --help
+          radio:
+            description: Play continuous jazz or record a finite set
+            usage: afm radio [--ace-models <directory>] [--bpm <tempo>]
+            full_details: afm radio --help
           speech:
             description: Transcribe audio to text and synthesize text to speech using Apple Speech/AVFoundation
             usage: afm speech transcribe -f <file> | afm speech synthesize <text> -o <file>
