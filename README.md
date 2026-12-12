@@ -20,9 +20,8 @@
 >
 > **maclocal-api remains the complete AFM product**: the `afm` CLI, local
 > OpenAI-compatible server, WebUI, packaging, and operational tooling. It now
-> consumes one exact-versioned AFMKit dependency instead of carrying parallel
-> provider implementations. This separation lets apps and agents embed AFMKit
-> directly while server users continue to install and run AFM as before.
+> consumes one pinned AFMKit dependency for all providers. Apps and agents can
+> embed AFMKit directly while server users continue to run AFM as before.
 >
 > The migration is being delivered incrementally. Existing AFM commands and API
 > compatibility remain the product contract while provider ownership moves into
@@ -270,6 +269,8 @@ AFM also implements OpenAI-style file and batch-job endpoints under `/v1/files` 
 For in-process generation, point AFM at the directory on your external disk that contains
 `lm-mlx-4bit`, `dit` and `decoder`. AFMKit loads these files once and reuses the models.
 The native engine is experimental. It runs entirely in Swift and MLX.
+For the 8-bit language model, install `lm-mlx-8bit` and set `AFMKIT_MUSIC_BITS=8`.
+The model configuration must match the selected precision.
 
 ~~~sh
 export AFM_ACE_MUSIC_MODELS="/Volumes/YourDisk/ACE-Music-V1-Flash"
@@ -278,7 +279,7 @@ afm radio -s "Late night in Montreal, mellow swing, warm club acoustics" --bpm 9
 ~~~
 
 You can also pass `--ace-models` directly to either command. For an app that uses only
-AFMKit, see [MusicDemo](https://github.com/scouzi1966/AFMKit/tree/codex/native-ace-music/Examples/MusicDemo).
+AFMKit, see [MusicDemo](https://github.com/scouzi1966/AFMKit/tree/541a2fb1675285a702de550bfdbb42f0ce67725d/Examples/MusicDemo).
 
 To use the service instead, unset `AFM_ACE_MUSIC_MODELS` and start the official
 [ACE Music V1 Flash service](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md)
@@ -459,8 +460,8 @@ This maclocal-api consumer package separately defines its application adapters:
 - `AFMServer` — Vapor HTTP layer
 - `afm` — CLI executable
 
-AFMKit is pinned to one exact public SwiftPM release so provider source,
-runtime resources, and the consumer contract advance together. See
+The development build pins the merged AFMKit commit for Qwen4 and ACE Music.
+Public releases require an exact SwiftPM version. See
 [AFMKit URL consumption](docs/afmkit-url-consumption.md) for the dependency and
 publication policy. Release tooling fails closed unless the manifest, lock,
 public tag, and anonymously fetchable revision all agree.
@@ -475,29 +476,25 @@ Start with the [AFMKit public API guide](docs/afmkit-public-api.md) and the
 
 ## Build from source
 
-### Native music development branch
+### Build main with Xcode 27
 
-This branch pairs AFM with an experimental AFMKit revision. To build it with
-Xcode 27, use the SDK commit in the consumer lock file. The release workflow
-continues to require a tagged SDK. For an independent Swift app, start with
-[MusicDemo](https://github.com/scouzi1966/AFMKit/tree/codex/native-ace-music/Examples/MusicDemo).
+SwiftPM resolves AFMKit directly from the commit in `Package.resolved`.
 
 ```bash
-git clone --branch codex/native-ace-music --recurse-submodules https://github.com/scouzi1966/maclocal-api.git
+git clone --recurse-submodules https://github.com/scouzi1966/maclocal-api.git
 cd maclocal-api
-revision=$(python3 -c 'import json; print(next(p["state"]["revision"] for p in json.load(open("Package.resolved"))["pins"] if p["identity"] == "afmkit"))')
-git clone --no-checkout https://github.com/scouzi1966/AFMKit.git ../AFMKit
-git -C ../AFMKit checkout --detach "$revision"
-git -C ../AFMKit submodule update --init --recursive
-MACLOCAL_AFMKIT_PATH="$PWD/../AFMKit" Scripts/swiftpm-reliable.sh build -c release --product afm \
-  -Xswiftc -disable-upcoming-feature -Xswiftc MemberImportVisibility
+Scripts/resolve-release-dependencies.sh
+Scripts/swiftpm-reliable.sh build -c release --product afm
 .build/release/afm music --help
+.build/release/afm radio --help
 ```
 
 ### Tagged releases
 
+Set `AFM_TAG` to the published AFM version you want to build.
+
 ```bash
-git clone https://github.com/scouzi1966/maclocal-api.git
+git clone --branch "$AFM_TAG" https://github.com/scouzi1966/maclocal-api.git
 cd maclocal-api
 ./build.sh
 ```

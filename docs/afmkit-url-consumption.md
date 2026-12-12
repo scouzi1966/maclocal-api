@@ -1,32 +1,26 @@
 # Consuming AFMKit by URL
 
-AFMKit is the single source of truth for provider implementations. AFM consumes
-one exact release and selects every provider product from it:
+## Development builds
 
-```swift
-.package(
-    url: "https://github.com/scouzi1966/AFMKit.git",
-    exact: "0.1.18-rc.3"
-)
-```
+AFM uses the same AFMKit dependency for every provider. The current source
+build pins the [merged Qwen4 and ACE Music commit](https://github.com/scouzi1966/AFMKit/commit/541a2fb1675285a702de550bfdbb42f0ce67725d).
+The consumer check accepts this revision only when the canonical URL,
+manifest, lock and resolved checkout agree. An advancing branch cannot
+change the dependency. Run `Scripts/resolve-release-dependencies.sh` to
+verify access and resolve the locked graph.
 
-Do not use a branch or revision requirement for release builds.
+## Publishing
 
-## Production Blocker
-
-AFMKit is public and exposes `0.1.18-rc.3`. AFM release publication remains
-fail-closed unless AFMKit and every dependency in its root graph are
-anonymously readable and the tracked lock resolves that exact tag.
+Release mode and public eligibility reject the development pin. First
+qualify and tag AFMKit. Then update the exact semantic version in the
+manifest, lock, independent core example and release checks, and remove
+the development exception from the consumer check. Verify that the tagged
+revision is anonymously readable before publishing AFM.
 
 Before publishing a new AFM version, rollback means restoring the previous
 exact AFMKit version and its reviewed lock revision. After an AFM release, make
 the same dependency rollback in a new patch release; never move an existing
 version tag.
-
-The current policy chooses the first option and fails closed. An anonymously
-fetchable revision alone is not evidence of versioned SwiftPM readiness: the
-exact release tag and tracked lock must agree. Local qualification and
-publication do not depend on GitHub Actions; hosted workflows are optional.
 
 Every tag, nightly, and manual publishing entry point runs
 `Scripts/check-public-release-eligibility.sh` before building or uploading. The
@@ -38,7 +32,7 @@ surface publishable.
 
 ## Dependency Resolution
 
-AFMKit 0.1.18-rc.3 is public, so normal resolution requires no GitHub credential:
+The public AFMKit repository needs no credentials for normal resolution.
 
 ```bash
 Scripts/resolve-release-dependencies.sh
@@ -55,7 +49,7 @@ The normal graph is independent of maclocal-api's dirty vendor worktrees:
 
 | Dependency | Requirement | Purpose |
 | --- | --- | --- |
-| `AFMKit` | exact `0.1.18-rc.3` | Core, services, evaluation, MLX, DwarfStar, Apple, Foundation Models bridges, audio, and the vendored MLX runtime |
+| `AFMKit` | exact version for releases | Core, services, evaluation, MLX, DwarfStar, Apple, Foundation Models bridges, audio, and the vendored MLX runtime |
 
 The MLX, mlx-c, Swift bindings, and mlx-swift-lm sources are snapshots inside
 AFMKit's `vendor/MLX` tree. They are not separate SwiftPM dependencies of
