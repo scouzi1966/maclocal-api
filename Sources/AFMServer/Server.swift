@@ -2,6 +2,7 @@ import Vapor
 import AFMKit
 import AFMKitMLX
 import AFMKitMLXImage
+import AFMKitMusic
 import Foundation
 import Compression
 import Darwin
@@ -872,16 +873,26 @@ public class Server: @unchecked Sendable {
             return try Self.jsonResponse(["stopped": true, "pid": (snapshot.pid as Any?) ?? NSNull()])
         }
 
-        let musicEnabled: Bool
-        if let value = ProcessInfo.processInfo.environment["AFM_ACE_MUSIC_PORT"] {
-            guard Self.isLoopbackWebAddress(hostname), let acePort = UInt16(value), acePort > 0,
-                  Int(acePort) != port else {
-                throw Abort(.badRequest, reason: "ACE Music requires a loopback AFM host and a separate valid service port.")
+        let musicEnvironment = ProcessInfo.processInfo.environment
+        let musicEnabled = musicEnvironment["AFM_ACE_MUSIC_PORT"] != nil
+            || musicEnvironment["AFM_ACE_MUSIC_MODELS"] != nil
+        if musicEnabled {
+            guard Self.isLoopbackWebAddress(hostname) else {
+                throw Abort(.badRequest, reason: "ACE Music requires a loopback AFM host.")
             }
-            try app.register(collection: MusicAPIController(service: ACEMusic(port: acePort)))
-            musicEnabled = true
-        } else {
-            musicEnabled = false
+            let service: any MusicGenerating
+            do {
+                let selection = try MusicBackend.resolve(models: nil, port: nil, environment: musicEnvironment)
+                if case .service(let acePort) = selection, Int(acePort) == port {
+                    throw MusicBackend.ConfigurationError.invalidPort
+                }
+                service = try selection.generator()
+            } catch let error as MusicBackend.ConfigurationError {
+                throw Abort(.badRequest, reason: error.localizedDescription)
+            } catch {
+                throw Abort(.serviceUnavailable, reason: "Cannot initialize the local ACE Music model.")
+            }
+            try app.register(collection: MusicAPIController(service: service))
         }
 
         app.get("v1", "models") { req async -> ModelsResponse in

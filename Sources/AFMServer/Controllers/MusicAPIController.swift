@@ -1,8 +1,10 @@
+import AFMKitMusic
+import AFMKitMusicMLX
 import Foundation
 import Vapor
 
 struct MusicAPIController: RouteCollection {
-    let service: ACEMusic
+    let service: any MusicGenerating
 
     private struct Input: Content {
         let model: String?
@@ -26,6 +28,9 @@ struct MusicAPIController: RouteCollection {
             }
             let input = try req.content.decode(Input.self)
             let format = input.response_format ?? "wav"
+            guard ["wav", "flac", "mp3"].contains(format) else {
+                throw Abort(.badRequest, reason: "Unsupported music response format.")
+            }
             do {
                 let audio = try await service.generate(
                     model: input.model ?? ACEMusic.modelID, prompt: input.prompt, lyrics: input.lyrics ?? "",
@@ -42,8 +47,25 @@ struct MusicAPIController: RouteCollection {
                 case .timeout: status = .gatewayTimeout
                 case .unavailable, .wrongService: status = .serviceUnavailable
                 case .badAudio, .failed, .radioSession: status = .badGateway
+                @unknown default: throw Abort(.badGateway, reason: "ACE Music generation failed.")
                 }
                 throw Abort(status, reason: error.localizedDescription)
+            } catch let error as NativeACEMusic.Failure {
+                switch error {
+                case .invalid:
+                    throw Abort(.badRequest, reason: "Native ACE Music requires the V1 Flash model, a prompt, 0.08–180 seconds and WAV output.")
+                case .busy:
+                    throw Abort(.tooManyRequests, reason: "Another music request is in progress.")
+                case .missingAssets:
+                    throw Abort(.serviceUnavailable, reason: "Native ACE Music assets are unavailable.")
+                case .badAudio:
+                    throw Abort(.internalServerError, reason: "Native ACE Music produced invalid audio.")
+                @unknown default:
+                    throw Abort(.internalServerError, reason: "Native ACE Music generation failed.")
+                }
+            } catch {
+                // Native decoding and MLX errors may contain filesystem paths.
+                throw Abort(.internalServerError, reason: "Music generation failed.")
             }
         }
     }

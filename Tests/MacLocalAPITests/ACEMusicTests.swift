@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import AFMKitMusic
 @testable import AFMServer
 
 final class ACEMusicTests: XCTestCase {
@@ -73,5 +74,32 @@ final class ACEMusicTests: XCTestCase {
         XCTAssertTrue(ACEMusic.validAudio(Data("fLaC".utf8) + padding, format: "flac"))
         XCTAssertTrue(ACEMusic.validAudio(Data("ID3".utf8) + padding, format: "mp3"))
         XCTAssertFalse(ACEMusic.validAudio(Data("<html>".utf8) + padding, format: "wav"))
+    }
+
+    func testExplicitNativeSelectionAndSafeServiceDefaults() throws {
+        let root = "/Volumes/External/ACE-Music-V1-Flash"
+        let native = MusicBackend.Selection.native(URL(fileURLWithPath: root, isDirectory: true))
+        XCTAssertEqual(try MusicBackend.resolve(models: root, port: nil, environment: [:]), native)
+        XCTAssertEqual(try MusicBackend.resolve(models: nil, port: nil,
+                                                environment: ["AFM_ACE_MUSIC_MODELS": root]), native)
+        XCTAssertEqual(try MusicBackend.resolve(models: nil, port: nil, environment: [:]), .service(23765))
+        XCTAssertEqual(try MusicBackend.resolve(models: nil, port: 24765, environment: [:]), .service(24765))
+        XCTAssertEqual(try MusicBackend.resolve(models: nil, port: nil,
+                                                environment: ["AFM_ACE_MUSIC_PORT": "25100"]), .service(25100))
+    }
+
+    func testBackendRejectsAmbiguousOrInvalidConfiguration() {
+        for environment in [
+            ["AFM_ACE_MUSIC_MODELS": "  "],
+            ["AFM_ACE_MUSIC_PORT": "0"],
+            ["AFM_ACE_MUSIC_PORT": "65536"],
+            ["AFM_ACE_MUSIC_MODELS": "/Volumes/External", "AFM_ACE_MUSIC_PORT": "23765"]
+        ] {
+            XCTAssertThrowsError(try MusicBackend.resolve(models: nil, port: nil, environment: environment))
+        }
+        XCTAssertThrowsError(try MusicBackend.resolve(models: "/Volumes/External", port: 23765, environment: [:]))
+        XCTAssertThrowsError(try MusicBackend.Selection.native(
+            FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        ).generator())
     }
 }

@@ -251,7 +251,7 @@ afm mlx -m Qwen3-Coder-Next-4bit --openclaw-config
 | `POST` | `/v1/embeddings` | Apple NaturalLanguage embeddings for RAG and semantic search |
 | `POST` | `/v1/vision/ocr` | OCR, tables, barcodes, classification, saliency, and PDFs |
 | `POST` | `/v1/audio/transcriptions` | On-device speech-to-text |
-| `POST` | `/v1/audio/music` | Opt-in ACE Music V1 Flash generation via the local MLX service |
+| `POST` | `/v1/audio/music` | Opt-in ACE Music V1 Flash generation with native Swift MLX or a local service |
 | `POST` | `/v1/audio/speech` | Text-to-speech using installed Apple voices |
 | `POST` | `/v1/images/generations` | FLUX.2 Klein text-to-image with base64 PNG output |
 | `POST` | `/v1/images/edits` | Multipart FLUX.2 Klein reference-image editing |
@@ -267,7 +267,20 @@ AFM also implements OpenAI-style file and batch-job endpoints under `/v1/files` 
 
 ## Continuous jazz radio (experimental)
 
-Use `afm music` for one song as before. For an evolving instrumental set, start the official
+For in-process generation, point AFM at the directory on your external disk that contains
+`lm-mlx-4bit`, `dit` and `decoder`. AFMKit loads these files once and reuses the models.
+The native engine is experimental. It runs entirely in Swift and MLX.
+
+~~~sh
+export AFM_ACE_MUSIC_MODELS="/Volumes/YourDisk/ACE-Music-V1-Flash"
+afm music -s "Jazz piano with brushed drums" --duration 30 --seed 7 -o piano.wav
+afm radio -s "Late night in Montreal, mellow swing, warm club acoustics" --bpm 96
+~~~
+
+You can also pass `--ace-models` directly to either command. For an app that uses only
+AFMKit, see [MusicDemo](https://github.com/scouzi1966/AFMKit/tree/codex/native-ace-music/Examples/MusicDemo).
+
+To use the service instead, unset `AFM_ACE_MUSIC_MODELS` and start the official
 [ACE Music V1 Flash service](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md)
 with both MLX workers resident. Point `--models` at your installed weights on a mounted disk.
 The example requires enough unified memory to keep both workers loaded. Automatic staging
@@ -299,14 +312,22 @@ The default 24 bars at 96 BPM add about 50 seconds per section after the first. 
 renders can trigger a four-bar repeat to keep sound flowing. The console reports repeats
 and audio underruns. For frequent repeats try longer sections, up to 48 bars.
 
-Only a few sections stay queued in memory. AFM discards its newly created temporary ACE
+Only a few sections stay queued in memory. In service mode, AFM discards its newly created temporary ACE
 radio takes from the service library after download. Save a finite set with `--sections`
 and `--output` to keep the joined music. The recording is finalized on successful
 completion. Existing files are preserved.
 
 ## Local music generation
 
-Start the [official ACE Music V1 Flash service](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md) on Apple silicon. Its MLX runtime and [model weights](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash) are separate downloads under their respective licenses. AFM does not install them. The service stores sessions in its own library.
+Native mode accepts WAV with a target of 0.08–180 seconds. The local API reads the
+model directory at startup. A request cannot change that directory. Configure either
+`AFM_ACE_MUSIC_MODELS` or `AFM_ACE_MUSIC_PORT`. Setting both is an error.
+
+~~~sh
+AFM_ACE_MUSIC_MODELS="/Volumes/YourDisk/ACE-Music-V1-Flash" afm --hostname 127.0.0.1 --port 9999
+~~~
+
+For additional export formats or longer songs, start the [official ACE Music V1 Flash service](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md) on Apple silicon. Its MLX runtime and [model weights](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash) are separate downloads under their respective licenses. AFM does not install them. The service stores sessions in its own library.
 
 ~~~sh
 acemusic service start --backend mlx
@@ -330,7 +351,7 @@ curl --fail http://127.0.0.1:9999/v1/audio/music -H 'Content-Type: application/j
   -o piano.wav
 ~~~
 
-Only `prompt` is required. The duration is 0.08 to 600 seconds and defaults to 30. The default output is WAV. Allow time for generation. If a client disconnects or polling times out, check the ACE Music library before retrying because the song may still be running.
+Only `prompt` is required. The duration defaults to 30 seconds. Service mode supports 0.08 to 600 seconds. The default output is WAV. Allow time for generation. In service mode, if a client disconnects or polling times out, check the ACE Music library before retrying because the song may still be running.
 
 ## Apple-native tools
 

@@ -1,3 +1,4 @@
+import AFMKitMusic
 import AFMServer
 import ArgumentParser
 import Foundation
@@ -5,11 +6,13 @@ import Foundation
 struct MusicCommand: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "music",
-        abstract: "Generate music using ACE Music V1 Flash on the local MLX service.",
+        abstract: "Generate one song using ACE Music V1 Flash on Apple silicon.",
         discussion: """
-        Start the official ACE Music service first with acemusic service start --backend mlx.
+        afm music --ace-models /path/to/models -s "Warm piano jazz" -o piano.wav
+        For the local service, first run acemusic service start --backend mlx.
         afm music -s "Warm piano jazz" --duration 30 --seed 7 -o piano.flac
-        The output extension selects wav, flac or mp3. Existing files are preserved.
+        Native generation supports WAV. The service also supports FLAC and MP3.
+        Existing files are preserved.
         """)
 
     @Option(name: [.customShort("m"), .long], help: "Local ACE Music model identifier.")
@@ -18,7 +21,7 @@ struct MusicCommand: AsyncParsableCommand {
     var prompt: String
     @Option(help: "Optional lyrics. Omit for instrumental music.")
     var lyrics: String = ""
-    @Option(help: "Target duration in seconds, from 0.08 to 600.")
+    @Option(help: "Target duration in seconds, 0.08–180 native or 0.08–600 with the service.")
     var duration: Double = 30
     @Option(help: "Optional sampling seed.")
     var seed: UInt32?
@@ -26,18 +29,17 @@ struct MusicCommand: AsyncParsableCommand {
     var output: String
     @Option(help: "Loopback port shown by acemusic ps.")
     var acePort: UInt16?
+    @Option(help: "Native model directory. Defaults to AFM_ACE_MUSIC_MODELS if set.")
+    var aceModels: String?
 
     func run() async throws {
         let file = URL(fileURLWithPath: output)
         guard !FileManager.default.fileExists(atPath: file.path) else {
             throw ValidationError("Output file already exists.")
         }
-        let configured = ProcessInfo.processInfo.environment["AFM_ACE_MUSIC_PORT"] ?? "23765"
-        guard let port = acePort ?? UInt16(configured), port > 0 else {
-            throw ValidationError("Expected a valid local ACE Music port.")
-        }
         do {
-            let data = try await ACEMusic(port: port).generate(
+            let service = try await MusicBackend.make(models: aceModels, port: acePort)
+            let data = try await service.generate(
                 model: model, prompt: prompt, lyrics: lyrics, duration: duration,
                 seed: seed, format: file.pathExtension.lowercased())
             try data.write(to: file, options: .withoutOverwriting)

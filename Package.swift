@@ -21,11 +21,11 @@ if let localAFMKitPath = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WO
     // tracked release manifest remains exact-versioned.
     afmKitDependency = .package(name: "AFMKit", path: localAFMKitPath)
 } else {
-    // Integration pin for AFMKit #142. Restore an exact release before publishing.
+    // Integration pin for native ACE Music. Restore an exact release before publishing.
     // Bumping AFMKit is therefore one explicit, reviewable AFM change.
     afmKitDependency = .package(
         url: "https://github.com/scouzi1966/AFMKit.git",
-        revision: "92f39c3f5e29c9733d886ecf8957e1e4ce828652"
+        revision: "e1e88493a611cd4ae2bca264f2bbf0acff2941e9"
     )
 }
 
@@ -220,6 +220,8 @@ let package = Package(
         .target(
             name: "AFMServer",
             dependencies: [
+                .product(name: "AFMKitMusic", package: "AFMKit"),
+                .product(name: "AFMKitMusicMLX", package: "AFMKit"),
                 "AFMKit",
                 .product(name: "AFMKitMLX", package: "AFMKit"),
                 .product(name: "AFMKitMLXImage", package: "AFMKit"),
@@ -284,6 +286,7 @@ let package = Package(
         .executableTarget(
             name: "AFMCLI",
             dependencies: [
+                .product(name: "AFMKitMusic", package: "AFMKit"),
                 "AFMKit",
                 "AFMTerminalUI",
                 .product(name: "AFMKitCore", package: "AFMKit"),
@@ -339,6 +342,7 @@ let package = Package(
         .testTarget(
             name: "MacLocalAPITests",
             dependencies: [
+                .product(name: "AFMKitMusic", package: "AFMKit"),
                 "AFMKit",
                 "AFMKitFoundationModels",
                 "AFMKitFoundationModels27",
