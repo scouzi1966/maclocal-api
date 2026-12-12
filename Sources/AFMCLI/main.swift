@@ -2032,8 +2032,11 @@ struct MacLocalAPI: ParsableCommand {
             description: Serve OpenAI-compatible embeddings using Apple NaturalLanguage contextual embeddings
             usage: afm embed -m <model> [--port 9998]
             full_details: afm embed --list-models
-        api_endpoints: [/v1/chat/completions, /v1/models, /v1/vision/ocr, /v1/embeddings, /health]
+        api_endpoints: [/v1/chat/completions, /v1/models, /v1/vision/ocr, /v1/embeddings, /v1/audio/music, /health]
         env_vars:
+          AFM_ACE_MUSIC_MODELS: Enable loopback music generation with a native ACE Music directory
+          AFM_ACE_MUSIC_PORT: Enable loopback music generation with a local ACE service instead
+          AFMKIT_MUSIC_BITS: Native ACE language model precision (4 or 8, default 4)
           MACAFM_MLX_MODEL_CACHE: Override model cache directory
           MACAFM_MLX_METALLIB: Override metallib path
           AFM_DEBUG: Enable debug logging (KVCache, tool calls, timing)
@@ -2136,8 +2139,11 @@ struct RootCommand: ParsableCommand {
             description: Serve OpenAI-compatible embeddings using Apple NaturalLanguage contextual embeddings
             usage: afm embed -m <model> [--port 9998]
             full_details: afm embed --list-models
-        api_endpoints: [/v1/chat/completions, /v1/models, /v1/vision/ocr, /v1/embeddings, /health]
+        api_endpoints: [/v1/chat/completions, /v1/models, /v1/vision/ocr, /v1/embeddings, /v1/audio/music, /health]
         env_vars:
+          AFM_ACE_MUSIC_MODELS: Enable loopback music generation with a native ACE Music directory
+          AFM_ACE_MUSIC_PORT: Enable loopback music generation with a local ACE service instead
+          AFMKIT_MUSIC_BITS: Native ACE language model precision (4 or 8, default 4)
           MACAFM_MLX_MODEL_CACHE: Override model cache directory
           MACAFM_MLX_METALLIB: Override metallib path
           AFM_DEBUG: Enable debug logging (KVCache, tool calls, timing)

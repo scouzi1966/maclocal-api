@@ -46,6 +46,61 @@ final class ACEMusicTests: XCTestCase {
         return ACEMusic(port: try XCTUnwrap(UInt16(exactly: port)))
     }
 
+    private struct RouteRenderer: MusicGenerating {
+        func generate(model: String, prompt: String, lyrics: String, duration: Double,
+                      seed: UInt32?, format: String) async throws -> Data {
+            if prompt == "busy" { throw ACEMusic.Failure.busy }
+            guard model == ACEMusic.modelID, prompt == "Jazz", duration == 30, format == "wav" else {
+                throw ACEMusic.Failure.invalid
+            }
+            return Data("RIFF0000WAVE".utf8)
+        }
+
+        func radioSection(prompt: String, score: String, duration: Double, seed: UInt32) async throws -> [Float] {
+            XCTFail("The single-song route must not render a radio section")
+            return []
+        }
+    }
+
+    func testMusicRouteDefaultsRestrictionsAndErrors() async throws {
+        try app.register(collection: MusicAPIController(service: RouteRenderer()))
+        try await app.server.start(address: .hostname("127.0.0.1", port: 0))
+        let port = try XCTUnwrap(app.http.server.shared.localAddress?.port)
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/audio/music"))
+        func post(_ payload: String, status: Int, browser: Bool = false) async throws -> Data {
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if browser { request.setValue("http://localhost", forHTTPHeaderField: "Origin") }
+            request.httpBody = Data(payload.utf8)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let http = try XCTUnwrap(response as? HTTPURLResponse)
+            XCTAssertEqual(http.statusCode, status, payload)
+            if status == 200 {
+                XCTAssertEqual(http.mimeType, "audio/wav")
+                XCTAssertEqual(http.value(forHTTPHeaderField: "Cache-Control"), "no-store")
+            }
+            return data
+        }
+        let payload = #"{"prompt":"Jazz"}"#
+        let audio = try await post(payload, status: 200)
+        XCTAssertEqual(audio, Data("RIFF0000WAVE".utf8))
+        _ = try await post(payload, status: 403, browser: true)
+        _ = try await post(#"{"prompt":"Jazz","response_format":"aac"}"#, status: 400)
+        _ = try await post(#"{"prompt":"busy"}"#, status: 429)
+    }
+
+    func testOptInNativeMusicProducesWave() async throws {
+        guard let path = ProcessInfo.processInfo.environment["AFM_TEST_ACE_MUSIC_MODELS"], !path.isEmpty else {
+            throw XCTSkip("Set AFM_TEST_ACE_MUSIC_MODELS to an installed ACE Music V1 Flash directory.")
+        }
+        let service = try MusicBackend.resolve(models: path, port: nil, environment: [:]).generator()
+        let audio = try await service.song(prompt: "Solo jazz piano", duration: 2, seed: 7)
+        XCTAssertGreaterThan(audio.count, 44)
+        XCTAssertEqual(audio.prefix(4), Data("RIFF".utf8))
+        XCTAssertEqual(audio.dropFirst(8).prefix(4), Data("WAVE".utf8))
+    }
+
     func testSessionAndDownloadAreLocalAndOnlySendGenerationFields() async throws {
         let audio = Data("RIFF0000WAVE".utf8) + Data(repeating: 0, count: 64)
         let service = try await start(reply: #"{"id":"song123","status":"queued"}"#, inspect: { request in
