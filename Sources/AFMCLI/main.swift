@@ -376,6 +376,7 @@ struct MlxCommand: ParsableCommand {
           limitations:
             - Single-sequence inference only (one request at a time, queued)
             - Safetensors models use MLX; compatible DeepSeek V4 GGUF files auto-select DwarfStar
+            - mlx-community/Qwen4-35B-A3B-4bit has no embedded MTP head. Leave --mtp off until sidecar output parity is verified.
             - JSON mode uses prompt injection, not grammar-constrained decoding
             - Apple Silicon Mac required (M1/M2/M3/M4)
           typical_workflow:
@@ -393,7 +394,7 @@ struct MlxCommand: ParsableCommand {
           - vision model inference with images
         examples:
           - afm mlx -m Qwen/Qwen3-Coder-Next-4bit --port 9999
-          - afm mlx -m mlx-community/Qwen4-35B-A3B-4bit -s "Write a Swift hello world"
+          - afm mlx -m mlx-community/Qwen4-35B-A3B-4bit --no-think --max-tokens 256 -s "Write a Swift hello world"
           - afm mlx -m mlx-community/Llama-3.1-8B-Instruct-4bit --top-k 40 --min-p 0.05
           - afm mlx -m org/model -s "Explain quicksort" --temperature 0.7
           - afm mlx -m org/model --vlm --media photo.jpg -s "Describe this image"

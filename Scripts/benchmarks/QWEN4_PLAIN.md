@@ -15,8 +15,11 @@ python3 Scripts/benchmarks/benchmark_qwen4_plain.py --port 8080 --repetitions 40
 The client warms up with 256 generated tokens. Each measured request
 must produce all requested tokens (256 by default, 512 or 1,024 optional)
 with zero cached tokens. The client rejects cached warm-ups too. Use a
-fresh cache directory if it reports a hit. Rates come from server usage
-fields. First text and total time come from the streaming client.
+fresh cache directory if it reports a hit. Each stream must finish with
+`length` or `stop`, include final usage and end with `[DONE]`. A disconnected
+stream can report usage before it closes, so discard incomplete runs.
+Rates come from server usage fields. First text and total time come from
+the streaming client.
 
 ## Sustained generation on December 9, 2026
 
