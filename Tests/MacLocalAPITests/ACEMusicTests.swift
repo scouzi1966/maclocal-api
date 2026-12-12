@@ -1,0 +1,144 @@
+import AFMKitMusic
+import Foundation
+import Vapor
+import XCTest
+@testable import AFMServer
+
+final class ACEMusicTests: XCTestCase {
+    private var app: Application!
+
+    override func setUp() async throws {
+        app = try await Application.make(.testing)
+    }
+
+    override func tearDown() async throws {
+        if app.http.server.shared.localAddress != nil { await app.server.shutdown() }
+        try await app.asyncShutdown()
+    }
+
+    // Cross the public SDK boundary over a real loopback connection. Each test
+    // binds a free port and never connects to the user's running music service.
+    private func start(identity: String = "acemusic", reply: String = #"{"id":"song123","status":"complete"}"#,
+                       inspect: @escaping @Sendable (Request) throws -> Void = { _ in },
+                       export: @escaping @Sendable (String) -> Data = { _ in
+                           XCTFail("Unexpected export")
+                           return Data()
+                       }) async throws -> ACEMusic {
+        app.get("api", "identity") { request -> String in
+            XCTAssertEqual(request.body.data?.readableBytes ?? 0, 0)
+            return #"{"service":"\#(identity)"}"#
+        }
+        app.get("api", "info") { _ in
+            #"{"lm_backend":"mlx","audio_backend":"mlx"}"#
+        }
+        app.post("api", "sessions") { request -> String in
+            try inspect(request)
+            return reply
+        }
+        app.get("api", "sessions", "song123") { _ in
+            #"{"id":"song123","status":"complete"}"#
+        }
+        app.get("api", "sessions", "song123", ":format") { request -> Response in
+            Response(status: .ok, body: .init(data: export(request.parameters.get("format") ?? "")))
+        }
+        try await app.server.start(address: .hostname("127.0.0.1", port: 0))
+        let port = try XCTUnwrap(app.http.server.shared.localAddress?.port)
+        return ACEMusic(port: try XCTUnwrap(UInt16(exactly: port)))
+    }
+
+    func testSessionAndDownloadAreLocalAndOnlySendGenerationFields() async throws {
+        let audio = Data("RIFF0000WAVE".utf8) + Data(repeating: 0, count: 64)
+        let service = try await start(reply: #"{"id":"song123","status":"queued"}"#, inspect: { request in
+            XCTAssertEqual(request.remoteAddress?.ipAddress, "127.0.0.1")
+            let data = Data(try XCTUnwrap(request.body.data).readableBytesView)
+            let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(Set(fields.keys), ["caption", "lyrics", "duration", "max_duration", "seed"])
+            XCTAssertEqual(fields["caption"] as? String, "Jazz")
+            XCTAssertEqual(fields["lyrics"] as? String, "Allons-y")
+            XCTAssertEqual(fields["duration"] as? Double, 10)
+            XCTAssertEqual(fields["max_duration"] as? Double, 10)
+            XCTAssertEqual(fields["seed"] as? Int, 42)
+        }, export: { format in
+            XCTAssertEqual(format, "wav")
+            return audio
+        })
+        let result = try await service.song(prompt: "Jazz", lyrics: "Allons-y", duration: 10, seed: 42)
+        XCTAssertEqual(result, audio)
+    }
+
+    func testRejectInvalidRequestsBeforeConnecting() async throws {
+        let service = try await start(inspect: { _ in XCTFail("Unexpected request") })
+        for (prompt, duration, format) in [("", 10.0, "mp3"), ("test", 601, "wav"), ("test", 1, "../info")] {
+            do {
+                _ = try await service.generate(prompt: prompt, duration: duration, format: format)
+                XCTFail("Expected validation failure")
+            } catch ACEMusic.Failure.invalid {}
+        }
+    }
+
+    func testNoPromptSentToUnrecognizedService() async throws {
+        let service = try await start(identity: "other", inspect: { _ in XCTFail("Unexpected prompt") })
+        do {
+            _ = try await service.song(prompt: "Test")
+            XCTFail("Expected identity failure")
+        } catch ACEMusic.Failure.wrongService {}
+    }
+
+    func testInvalidSessionOrFailedSongNeverReachesExport() async throws {
+        let service = try await start(reply: #"{"id":"../../info","status":"complete"}"#)
+        do {
+            _ = try await service.song(prompt: "Test")
+            XCTFail("Expected rejection of invalid session ID")
+        } catch ACEMusic.Failure.failed {}
+    }
+
+    func testFailedSongNeverReachesExport() async throws {
+        let service = try await start(reply: #"{"id":"song123","status":"failed"}"#)
+        do {
+            _ = try await service.song(prompt: "Test")
+            XCTFail("Expected failed session")
+        } catch ACEMusic.Failure.failed {}
+    }
+
+    func testExportHeaders() async throws {
+        let service = try await start(export: { format in
+            let magic = ["flac": "fLaC", "mp3": "ID3", "wav": "<html>"][format] ?? ""
+            return Data(magic.utf8) + Data(repeating: 0, count: 64)
+        })
+        for format in ["flac", "mp3"] {
+            let data = try await service.generate(prompt: "Test", format: format)
+            XCTAssertGreaterThan(data.count, 64)
+        }
+        do {
+            _ = try await service.song(prompt: "Test")
+            XCTFail("Expected rejection of HTML passed off as WAV")
+        } catch ACEMusic.Failure.badAudio {}
+    }
+
+    func testExplicitNativeSelectionAndSafeServiceDefaults() throws {
+        let root = "/Volumes/External/ACE-Music-V1-Flash"
+        let native = MusicBackend.Selection.native(URL(fileURLWithPath: root, isDirectory: true))
+        XCTAssertEqual(try MusicBackend.resolve(models: root, port: nil, environment: [:]), native)
+        XCTAssertEqual(try MusicBackend.resolve(models: nil, port: nil,
+                                                environment: ["AFM_ACE_MUSIC_MODELS": root]), native)
+        XCTAssertEqual(try MusicBackend.resolve(models: nil, port: nil, environment: [:]), .service(23765))
+        XCTAssertEqual(try MusicBackend.resolve(models: nil, port: 24765, environment: [:]), .service(24765))
+        XCTAssertEqual(try MusicBackend.resolve(models: nil, port: nil,
+                                                environment: ["AFM_ACE_MUSIC_PORT": "25100"]), .service(25100))
+    }
+
+    func testBackendRejectsAmbiguousOrInvalidConfiguration() {
+        for environment in [
+            ["AFM_ACE_MUSIC_MODELS": "  "],
+            ["AFM_ACE_MUSIC_PORT": "0"],
+            ["AFM_ACE_MUSIC_PORT": "65536"],
+            ["AFM_ACE_MUSIC_MODELS": "/Volumes/External", "AFM_ACE_MUSIC_PORT": "23765"]
+        ] {
+            XCTAssertThrowsError(try MusicBackend.resolve(models: nil, port: nil, environment: environment))
+        }
+        XCTAssertThrowsError(try MusicBackend.resolve(models: "/Volumes/External", port: 23765, environment: [:]))
+        XCTAssertThrowsError(try MusicBackend.Selection.native(
+            FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        ).generator())
+    }
+}

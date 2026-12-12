@@ -72,13 +72,17 @@ import sys
 
 lock = json.load(open(sys.argv[1]))
 pin = next(pin for pin in lock["pins"] if pin["identity"] == "afmkit")
-print(pin["state"]["version"])
+print(pin["state"].get("version", ""))
 PY
 )"
 fake_public_git="$WORK_ROOT/git-public"
 cat > "$fake_public_git" <<'SH'
 #!/usr/bin/env bash
 arguments=" $* "
+if [[ -z "$EXPECTED_AFMKIT_VERSION" ]]; then
+  [[ "$arguments" == *" fetch "* && "$arguments" == *" $EXPECTED_AFMKIT_REVISION " ]] || exit 2
+  exit 0
+fi
 for ref in \
   "refs/tags/$EXPECTED_AFMKIT_VERSION" \
   "refs/tags/$EXPECTED_AFMKIT_VERSION^{}" \
@@ -94,7 +98,7 @@ if ! EXPECTED_AFMKIT_REVISION="$expected_afmkit_revision" \
    AFMKIT_GIT_COMMAND="$fake_public_git" \
    "$ROOT_DIR/Scripts/resolve-release-dependencies.sh" --check-access \
    >"$WORK_ROOT/public-access.log" 2>&1; then
-  fail "v-prefixed public AFMKit release was not recognized"
+  fail "the locked public AFMKit dependency was not recognized"
 fi
 
 if grep -Fq '.github/workflows' "$ROOT_DIR/Scripts/check-afmkit-consumer-boundary.sh" || \
@@ -122,18 +126,31 @@ if grep -Fq 'public-gate-secret' "$public_gate_log"; then
   fail "public-release gate leaked a development token"
 fi
 
-release_source="$(
-  source "$ROOT_DIR/Scripts/check-public-release-eligibility.sh"
-  read_public_release_sources
-)"
-IFS=$'\t' read -r release_identity release_url release_revision release_version <<<"$release_source"
-[[ "$release_identity" == "afmkit" ]] || fail "release source identity is not AFMKit"
-[[ "$release_url" == "https://github.com/scouzi1966/AFMKit.git" ]] || \
-  fail "release source is not the canonical public HTTPS repository"
-[[ "$release_revision" =~ ^[0-9a-f]{40}$ ]] || fail "release lock revision is not immutable"
-[[ "$release_version" == "$expected_afmkit_version" ]] || fail "release version differs from the tracked AFMKit lock"
-grep -Fq "exact: \"$release_version\"" "$ROOT_DIR/Package.swift" || \
-  fail "release manifest is not pinned to the locked AFMKit version"
+if [[ -z "$expected_afmkit_version" ]]; then
+  if AFM_RELEASE_MODE=1 "$ROOT_DIR/Scripts/check-afmkit-consumer-boundary.sh" >"$WORK_ROOT/development-release.log" 2>&1; then
+    fail "release mode accepted a development revision"
+  fi
+  grep -Fq 'release builds require a versioned AFMKit dependency' "$WORK_ROOT/development-release.log" || \
+    fail "unexpected release-mode failure for a development revision"
+  if "$ROOT_DIR/Scripts/check-public-release-eligibility.sh" >"$WORK_ROOT/development-public.log" 2>&1; then
+    fail "a development revision was publishable"
+  fi
+  grep -Fq 'must use an exact semantic version' "$WORK_ROOT/development-public.log" || \
+    fail "public eligibility failed for the wrong reason"
+else
+  release_source="$(
+    source "$ROOT_DIR/Scripts/check-public-release-eligibility.sh"
+    read_public_release_sources
+  )"
+  IFS=$'\t' read -r release_identity release_url release_revision release_version <<<"$release_source"
+  [[ "$release_identity" == "afmkit" ]] || fail "release source identity is not AFMKit"
+  [[ "$release_url" == "https://github.com/scouzi1966/AFMKit.git" ]] || \
+    fail "release source is not the canonical public HTTPS repository"
+  [[ "$release_revision" =~ ^[0-9a-f]{40}$ ]] || fail "release lock revision is not immutable"
+  [[ "$release_version" == "$expected_afmkit_version" ]] || fail "release version differs from the tracked AFMKit lock"
+  grep -Fq "exact: \"$release_version\"" "$ROOT_DIR/Package.swift" || \
+    fail "release manifest is not pinned to the locked AFMKit version"
+fi
 
 private_gate_log="$WORK_ROOT/private-version-error.log"
 if (

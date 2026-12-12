@@ -393,6 +393,7 @@ struct MlxCommand: ParsableCommand {
           - vision model inference with images
         examples:
           - afm mlx -m Qwen/Qwen3-Coder-Next-4bit --port 9999
+          - afm mlx -m mlx-community/Qwen4-35B-A3B-4bit -s "Write a Swift hello world"
           - afm mlx -m mlx-community/Llama-3.1-8B-Instruct-4bit --top-k 40 --min-p 0.05
           - afm mlx -m org/model -s "Explain quicksort" --temperature 0.7
           - afm mlx -m org/model --vlm --media photo.jpg -s "Describe this image"
@@ -2015,6 +2016,14 @@ struct MacLocalAPI: ParsableCommand {
             description: Extract text and tables from images/PDFs using Apple Vision OCR
             usage: afm vision -f <file> [--table]
             full_details: afm vision --help-json
+          music:
+            description: Generate a song with native ACE Music or the local service
+            usage: afm music [--ace-models <directory>] -s <prompt> -o <file.wav>
+            full_details: afm music --help
+          radio:
+            description: Play continuous jazz or record a finite set
+            usage: afm radio [--ace-models <directory>] [--bpm <tempo>]
+            full_details: afm radio --help
           speech:
             description: Transcribe audio to text and synthesize text to speech using Apple Speech/AVFoundation
             usage: afm speech transcribe -f <file> | afm speech synthesize <text> -o <file>
@@ -2111,6 +2120,14 @@ struct RootCommand: ParsableCommand {
             description: Extract text and tables from images/PDFs using Apple Vision OCR
             usage: afm vision -f <file> [--table]
             full_details: afm vision --help-json
+          music:
+            description: Generate a song with native ACE Music or the local service
+            usage: afm music [--ace-models <directory>] -s <prompt> -o <file.wav>
+            full_details: afm music --help
+          radio:
+            description: Play continuous jazz or record a finite set
+            usage: afm radio [--ace-models <directory>] [--bpm <tempo>]
+            full_details: afm radio --help
           speech:
             description: Transcribe audio to text and synthesize text to speech using Apple Speech/AVFoundation
             usage: afm speech transcribe -f <file> | afm speech synthesize <text> -o <file>
@@ -2186,7 +2203,7 @@ struct RootCommand: ParsableCommand {
             MlxCommand.self, MLXConvertCommand.self, MLXAlignExecutorCommand.self,
             DwarfStarBenchmarkCommand.self,
             VisionCommand.self,
-            SpeechCommand.self, EmbeddingsCommand.self,
+            MusicCommand.self, RadioCommand.self, SpeechCommand.self, EmbeddingsCommand.self,
         ]
     )
 
@@ -2485,6 +2502,30 @@ if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "__tui-preview
         }
     } catch {
         SpeechCommand.exit(withError: error)
+    }
+} else if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "radio" {
+    RadioCommand.launch(Array(CommandLine.arguments.dropFirst(2)))
+} else if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "music" {
+    let args = Array(CommandLine.arguments.dropFirst(2))
+    do {
+        let cmd = try MusicCommand.parse(args)
+        let group = DispatchGroup()
+        let errorBox = SendableBox<Error?>(nil)
+        group.enter()
+        Task.detached {
+            do {
+                try await cmd.run()
+            } catch {
+                errorBox.value = error
+            }
+            group.leave()
+        }
+        group.wait()
+        if let error = errorBox.value {
+            throw error
+        }
+    } catch {
+        MusicCommand.exit(withError: error)
     }
 } else if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "vision" {
     let args = Array(CommandLine.arguments.dropFirst(2))

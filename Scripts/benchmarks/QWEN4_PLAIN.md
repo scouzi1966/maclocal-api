@@ -1,0 +1,74 @@
+# Plain Qwen4 generation on M3 Ultra
+
+Start each server in a fresh process. For oMLX, give each launch a new
+base directory to avoid persistent prefix hits. On both servers use the
+same local MLX snapshot, disable thinking and speculative decoding, and
+load only Qwen4-35B-A3B-4bit. For the AFM runs below, set
+`AFM_QWEN4_PREFILL_BUFFERS=1` when starting the server.
+
+Run the client once per launch. Change the port to match the server.
+
+```sh
+python3 Scripts/benchmarks/benchmark_qwen4_plain.py --port 8080 --repetitions 400 --tokens 1024
+```
+
+The client warms up with 256 generated tokens. Each measured request
+must produce all requested tokens (256 by default, 512 or 1,024 optional)
+with zero cached tokens. The client rejects cached warm-ups too. Use a
+fresh cache directory if it reports a hit. Rates come from server usage
+fields. First text and total time come from the streaming client.
+
+## Sustained generation on December 9, 2026
+
+The 512 GB M3 Ultra used MLX snapshot
+`8f55c0174eea7d6ee46ccaefdc1b59b219800209`. Each row reports the
+median of three requests with 4,448–4,449 prompt tokens and 1,024
+generated tokens, one request at a time at temperature zero.
+
+| Server | Prefill tokens/s | Decode tokens/s | First text (s) | Total (s) |
+| --- | ---: | ---: | ---: | ---: |
+| AFM with prompt scheduling | 2,927.16 | 143.39 | 1.5360 | 8.6827 |
+| Stock oMLX 0.8.5 | 2,812.25 | 153.56 | 1.5894 | 8.2592 |
+
+AFM served the first text 53 ms earlier. Its 6.6% lower decode rate
+left it 424 ms behind at completion. This measures matched request
+lengths. The servers produced different text. The AFM binary came from
+a paired workspace and had SHA-256
+`398c554d96a8f4b0f777b8d77b83567f47cd09cd39212363cda2a9b8948e7e02`.
+A separate SwiftPM resolution of maclocal-api `93a2aad` verified AFMKit
+`e31b2f1` without lockfile changes.
+
+A 256-token scheduling screen measured 144.56 and 144.34 decode tokens/s
+in the controls. Setting `MLX_BFS_MAX_WIDTH` to 4, 8 and 64 yielded
+140.88, 144.18 and 144.58 respectively. `MLX_METAL_FAST_SYNCH=1` yielded
+144.02. The small difference at width 64 was within the observed spread,
+so these settings remain unchanged.
+
+## Kernel experiments
+
+Two experimental release builds each passed 104 focused Swift tests.
+The sparse attention experiment staged two, four or eight keys and
+values per iteration. The corresponding 256-token rates were 143.85,
+143.48 and 142.66 tokens/s, below both controls (144.56 and 144.10).
+The recurrent kernel varied SIMD groups per threadgroup and rows per
+SIMD group. The best short run used eight groups and one row, reaching
+144.54 versus an initial 144.15. The final control fell to 138.34,
+so we repeated the comparison with longer generations.
+
+The table follows launch order. Each AFM launch used the same experimental
+executable with single-entry attention. The controls used the original
+16 groups and one row. Each server generated three 1,024-token completions
+after warm-up.
+
+| Configuration | Decode tokens/s | Total (s) |
+| --- | ---: | ---: |
+| 8 groups, 1 row | 143.29 | 8.6949 |
+| Control | 143.33 | 8.6958 |
+| 16 groups, 2 rows | 143.36 | 8.6864 |
+| Control | 142.77 | 8.7122 |
+| 8 groups, 1 row | 143.30 | 8.6852 |
+| Stock oMLX 0.8.5 | 152.95 | 8.2718 |
+
+All five AFM configurations produced the same visible text hashes and
+cache replay results. Neither kernel change showed a repeatable speedup.
+The branch retains the existing kernels.

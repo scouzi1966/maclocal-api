@@ -2,6 +2,7 @@ import Vapor
 import AFMKit
 import AFMKitMLX
 import AFMKitMLXImage
+import AFMKitMusic
 import Foundation
 import Compression
 import Darwin
@@ -872,16 +873,45 @@ public class Server: @unchecked Sendable {
             return try Self.jsonResponse(["stopped": true, "pid": (snapshot.pid as Any?) ?? NSNull()])
         }
 
+        let musicEnvironment = ProcessInfo.processInfo.environment
+        let musicEnabled = musicEnvironment["AFM_ACE_MUSIC_PORT"] != nil
+            || musicEnvironment["AFM_ACE_MUSIC_MODELS"] != nil
+        if musicEnabled {
+            guard Self.isLoopbackWebAddress(hostname) else {
+                throw Abort(.badRequest, reason: "ACE Music requires a loopback AFM host.")
+            }
+            let service: any MusicGenerating
+            do {
+                let selection = try MusicBackend.resolve(models: nil, port: nil, environment: musicEnvironment)
+                if case .service(let acePort) = selection, Int(acePort) == port {
+                    throw MusicBackend.ConfigurationError.invalidPort
+                }
+                service = try selection.generator()
+            } catch let error as MusicBackend.ConfigurationError {
+                throw Abort(.badRequest, reason: error.localizedDescription)
+            } catch {
+                throw Abort(.serviceUnavailable, reason: "Cannot initialize the local ACE Music model.")
+            }
+            try app.register(collection: MusicAPIController(service: service))
+        }
+
         app.get("v1", "models") { req async -> ModelsResponse in
             // Apple NL embedding models are served on the unified endpoint (lazily
             // loaded on first /v1/embeddings). Advertise them so clients discover
             // embedding capability on the main server, not just on `afm embed`. (#132/#133)
             let embeddingCatalog = EmbeddingModelRegistry().shippedModels()
-            let embeddingModelInfos = embeddingCatalog.map { m in
+            var auxiliaryModels = embeddingCatalog.map { m in
                 ModelInfo(id: m.id, object: "model", created: m.createdEpoch, owned_by: "apple", loaded: false)
             }
-            let embeddingDetails = embeddingCatalog.map { m in
+            var auxiliaryDetails = embeddingCatalog.map { m in
                 ModelDetails(name: "\(m.id) (Apple NL)", model: m.id, capabilities: ["embeddings"])
+            }
+
+            if musicEnabled {
+                auxiliaryModels.append(ModelInfo(id: ACEMusic.modelID, object: "model", created: 0,
+                                                 owned_by: "ACE-Music", loaded: false))
+                auxiliaryDetails.append(ModelDetails(name: "ACE Music V1 Flash", model: ACEMusic.modelID,
+                                                     capabilities: ["music-generation"]))
             }
 
             if let mlxModelID = self.mlxModelID {
@@ -897,7 +927,7 @@ public class Server: @unchecked Sendable {
                             loaded: true,
                             max_context_length: self.contextWindow
                         )
-                    ] + embeddingModelInfos,
+                    ] + auxiliaryModels,
                     models: [
                         ModelDetails(
                             name: mlxModelID,
@@ -906,7 +936,7 @@ public class Server: @unchecked Sendable {
                                 descriptor: loadedDescriptor
                             )
                         )
-                    ] + embeddingDetails
+                    ] + auxiliaryDetails
                 )
             }
 
@@ -945,8 +975,8 @@ public class Server: @unchecked Sendable {
                 }
             }
 
-            models += embeddingModelInfos
-            details += embeddingDetails
+            models += auxiliaryModels
+            details += auxiliaryDetails
             return ModelsResponse(object: "list", data: models, models: details)
         }
 

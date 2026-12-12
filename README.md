@@ -20,9 +20,8 @@
 >
 > **maclocal-api remains the complete AFM product**: the `afm` CLI, local
 > OpenAI-compatible server, WebUI, packaging, and operational tooling. It now
-> consumes one exact-versioned AFMKit dependency instead of carrying parallel
-> provider implementations. This separation lets apps and agents embed AFMKit
-> directly while server users continue to install and run AFM as before.
+> consumes one pinned AFMKit dependency for all providers. Apps and agents can
+> embed AFMKit directly while server users continue to run AFM as before.
 >
 > The migration is being delivered incrementally. Existing AFM commands and API
 > compatibility remain the product contract while provider ownership moves into
@@ -251,6 +250,7 @@ afm mlx -m Qwen3-Coder-Next-4bit --openclaw-config
 | `POST` | `/v1/embeddings` | Apple NaturalLanguage embeddings for RAG and semantic search |
 | `POST` | `/v1/vision/ocr` | OCR, tables, barcodes, classification, saliency, and PDFs |
 | `POST` | `/v1/audio/transcriptions` | On-device speech-to-text |
+| `POST` | `/v1/audio/music` | Opt-in ACE Music V1 Flash generation with native Swift MLX or a local service |
 | `POST` | `/v1/audio/speech` | Text-to-speech using installed Apple voices |
 | `POST` | `/v1/images/generations` | FLUX.2 Klein text-to-image with base64 PNG output |
 | `POST` | `/v1/images/edits` | Multipart FLUX.2 Klein reference-image editing |
@@ -263,6 +263,96 @@ afm mlx -m Qwen3-Coder-Next-4bit --openclaw-config
 | `GET` | `/docs` | Interactive API reference served by AFM |
 
 AFM also implements OpenAI-style file and batch-job endpoints under `/v1/files` and `/v1/batches` when the MLX batch service is active.
+
+## Continuous jazz radio (experimental)
+
+For in-process generation, point AFM at the directory on your external disk that contains
+`lm-mlx-4bit`, `dit` and `decoder`. AFMKit loads these files once and reuses the models.
+The native engine is experimental. It runs entirely in Swift and MLX.
+For the 8-bit language model, install `lm-mlx-8bit` and set `AFMKIT_MUSIC_BITS=8`.
+The model configuration must match the selected precision.
+
+~~~sh
+export AFM_ACE_MUSIC_MODELS="/Volumes/YourDisk/ACE-Music-V1-Flash"
+afm music -s "Jazz piano with brushed drums" --duration 30 --seed 7 -o piano.wav
+afm radio -s "Late night in Montreal, mellow swing, warm club acoustics" --bpm 96
+~~~
+
+You can also pass `--ace-models` directly to either command. For an app that uses only
+AFMKit, see [MusicDemo](https://github.com/scouzi1966/AFMKit/tree/541a2fb1675285a702de550bfdbb42f0ce67725d/Examples/MusicDemo).
+
+To use the service instead, unset `AFM_ACE_MUSIC_MODELS` and start the official
+[ACE Music V1 Flash service](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md)
+with both MLX workers resident. Point `--models` at your installed weights on a mounted disk.
+The example requires enough unified memory to keep both workers loaded. Automatic staging
+can leave the language backend unset, which AFM will reject.
+
+~~~sh
+ACEMUSIC_AUTO_CONFIG=0 acemusic service start --backend mlx --lm-backend mlx --bits 4 --models "/Volumes/YourDisk/ACE-Music-V1-Flash"
+afm radio -s "Late night in Montreal, mellow swing, warm club acoustics" --bpm 96
+~~~
+
+After two sections buffer, playback starts on the Mac's selected output. Press Ctrl-C to
+stop. AFM leaves the shared service running. An interrupted render may leave a partial
+take in the ACE library. For a short set with a new stereo WAV recording, try
+
+~~~sh
+afm radio --seed 1966 --bars 16 --bpm 120 --sections 3 -o set.wav
+~~~
+
+Add `--muted` for real-time recording without speaker output. Specify `--ace-port` or
+`AFM_ACE_MUSIC_PORT` for a different local port. A seed controls the score and initial
+model sampling. Playback timing and the model may vary between runs.
+
+AFM writes an evolving 4/4 jazz lead sheet over 32 bars of harmony, varying a recurring
+motif and changing solo roles. Each ACE request receives the last four measures of the
+preceding score and fresh measures. AFM matches rhythmic attacks in that overlap and
+blends the two performances. This preserves score context across independent renders.
+ACE can vary its interpretation, so timbre, tempo or room sound can shift at a join.
+The default 24 bars at 96 BPM add about 50 seconds per section after the first. Slow
+renders can trigger a four-bar repeat to keep sound flowing. The console reports repeats
+and audio underruns. For frequent repeats try longer sections, up to 48 bars.
+
+Only a few sections stay queued in memory. In service mode, AFM discards its newly created temporary ACE
+radio takes from the service library after download. Save a finite set with `--sections`
+and `--output` to keep the joined music. The recording is finalized on successful
+completion. Existing files are preserved.
+
+## Local music generation
+
+Native mode accepts WAV with a target of 0.08–180 seconds. The local API reads the
+model directory at startup. A request cannot change that directory. Configure either
+`AFM_ACE_MUSIC_MODELS` or `AFM_ACE_MUSIC_PORT`. Setting both is an error.
+
+~~~sh
+AFM_ACE_MUSIC_MODELS="/Volumes/YourDisk/ACE-Music-V1-Flash" afm --hostname 127.0.0.1 --port 9999
+~~~
+
+For additional export formats or longer songs, start the [official ACE Music V1 Flash service](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md) on Apple silicon. Its MLX runtime and [model weights](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash) are separate downloads under their respective licenses. AFM does not install them. The service stores sessions in its own library.
+
+~~~sh
+acemusic service start --backend mlx
+acemusic ps
+afm music -m ACE-Music/ACE-Music-V1-Flash -s "Jazz piano with brushed drums" --duration 30 --seed 7 -o piano.flac
+~~~
+
+Use `--lyrics` for vocals. The CLI chooses WAV, FLAC or MP3 from the filename and refuses to overwrite files. If the service uses a different port, supply `--ace-port` or set `AFM_ACE_MUSIC_PORT`. The default CLI port is 23765.
+
+To enable music discovery and generation on a loopback AFM server, set the service port explicitly. The server rejects browser-originated requests. It accepts one generation at a time and returns audio when the song completes.
+
+~~~sh
+AFM_ACE_MUSIC_PORT=23765 afm --hostname 127.0.0.1 --port 9999
+~~~
+
+From another terminal, send a JSON request.
+
+~~~sh
+curl --fail http://127.0.0.1:9999/v1/audio/music -H 'Content-Type: application/json' \
+  -d '{"model":"ACE-Music/ACE-Music-V1-Flash","prompt":"Gentle piano","lyrics":"","duration":15,"seed":42,"response_format":"wav"}' \
+  -o piano.wav
+~~~
+
+Only `prompt` is required. The duration defaults to 30 seconds. Service mode supports 0.08 to 600 seconds. The default output is WAV. Allow time for generation. In service mode, if a client disconnects or polling times out, check the ACE Music library before retrying because the song may still be running.
 
 ## Apple-native tools
 
@@ -370,8 +460,8 @@ This maclocal-api consumer package separately defines its application adapters:
 - `AFMServer` — Vapor HTTP layer
 - `afm` — CLI executable
 
-AFMKit is pinned to one exact public SwiftPM release so provider source,
-runtime resources, and the consumer contract advance together. See
+The development build pins the merged AFMKit commit for Qwen4 and ACE Music.
+Public releases require an exact SwiftPM version. See
 [AFMKit URL consumption](docs/afmkit-url-consumption.md) for the dependency and
 publication policy. Release tooling fails closed unless the manifest, lock,
 public tag, and anonymously fetchable revision all agree.
@@ -386,8 +476,25 @@ Start with the [AFMKit public API guide](docs/afmkit-public-api.md) and the
 
 ## Build from source
 
+### Build main with Xcode 27
+
+SwiftPM resolves AFMKit directly from the commit in `Package.resolved`.
+
 ```bash
-git clone https://github.com/scouzi1966/maclocal-api.git
+git clone --recurse-submodules https://github.com/scouzi1966/maclocal-api.git
+cd maclocal-api
+Scripts/resolve-release-dependencies.sh
+Scripts/swiftpm-reliable.sh build -c release --product afm
+.build/release/afm music --help
+.build/release/afm radio --help
+```
+
+### Tagged releases
+
+Set `AFM_TAG` to the published AFM version you want to build.
+
+```bash
+git clone --branch "$AFM_TAG" https://github.com/scouzi1966/maclocal-api.git
 cd maclocal-api
 ./build.sh
 ```
