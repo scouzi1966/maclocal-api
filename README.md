@@ -265,6 +265,45 @@ afm mlx -m Qwen3-Coder-Next-4bit --openclaw-config
 
 AFM also implements OpenAI-style file and batch-job endpoints under `/v1/files` and `/v1/batches` when the MLX batch service is active.
 
+## Continuous jazz radio (experimental)
+
+Use `afm music` for one song as before. For an evolving instrumental set, start the official
+[ACE Music V1 Flash service](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md)
+with both MLX workers resident. Point `--models` at your installed weights on a mounted disk.
+The example requires enough unified memory to keep both workers loaded. Automatic staging
+can leave the language backend unset, which AFM will reject.
+
+~~~sh
+ACEMUSIC_AUTO_CONFIG=0 acemusic service start --backend mlx --lm-backend mlx --bits 4 --models "/Volumes/YourDisk/ACE-Music-V1-Flash"
+afm radio -s "Late night in Montreal, mellow swing, warm club acoustics" --bpm 96
+~~~
+
+After two sections buffer, playback starts on the Mac's selected output. Press Ctrl-C to
+stop. AFM leaves the shared service running. An interrupted render may leave a partial
+take in the ACE library. For a short set with a new stereo WAV recording, try
+
+~~~sh
+afm radio --seed 1966 --bars 16 --bpm 120 --sections 3 -o set.wav
+~~~
+
+Add `--muted` for real-time recording without speaker output. Specify `--ace-port` or
+`AFM_ACE_MUSIC_PORT` for a different local port. A seed controls the score and initial
+model sampling. Playback timing and the model may vary between runs.
+
+AFM writes an evolving 4/4 jazz lead sheet over 32 bars of harmony, varying a recurring
+motif and changing solo roles. Each ACE request receives the last four measures of the
+preceding score and fresh measures. AFM matches rhythmic attacks in that overlap and
+blends the two performances. This preserves score context across independent renders.
+ACE can vary its interpretation, so timbre, tempo or room sound can shift at a join.
+The default 24 bars at 96 BPM add about 50 seconds per section after the first. Slow
+renders can trigger a four-bar repeat to keep sound flowing. The console reports repeats
+and audio underruns. For frequent repeats try longer sections, up to 48 bars.
+
+Only a few sections stay queued in memory. AFM discards its newly created temporary ACE
+radio takes from the service library after download. Save a finite set with `--sections`
+and `--output` to keep the joined music. The recording is finalized on successful
+completion. Existing files are preserved.
+
 ## Local music generation
 
 Start the [official ACE Music V1 Flash service](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md) on Apple silicon. Its MLX runtime and [model weights](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash) are separate downloads under their respective licenses. AFM does not install them. The service stores sessions in its own library.

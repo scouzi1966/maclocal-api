@@ -5,16 +5,17 @@ public actor ACEMusic {
     public static let modelID = "ACE-Music/ACE-Music-V1-Flash"
 
     public enum Failure: LocalizedError {
-        case invalid, unavailable, wrongService, busy, failed, timeout, badAudio
+        case invalid, unavailable, wrongService, busy, failed, timeout, badAudio, radioSession
 
         public var errorDescription: String? {
             switch self {
             case .invalid: "Expected ACE-Music/ACE-Music-V1-Flash, a nonempty prompt, 0.08–600 seconds and wav, flac or mp3."
             case .unavailable: "Cannot reach ACE Music. Start the local service with acemusic service start --backend mlx and check its port."
-            case .wrongService: "This port is not serving ACE Music with MLX for both models."
+            case .wrongService: "This port is not serving ACE Music with MLX for both models. If staged, restart ACE with ACEMUSIC_AUTO_CONFIG=0 and both backends set to mlx."
             case .busy: "Another AFM music request is still running."
             case .failed: "ACE Music did not finish the song. Check the local service."
             case .timeout: "ACE Music timed out. Check the session in the local ACE Music library."
+            case .radioSession: "Cannot verify or discard the temporary ACE radio session. Check the ACE Music library."
             case .badAudio: "ACE Music returned invalid or oversized audio."
             }
         }
@@ -26,11 +27,19 @@ public actor ACEMusic {
         let duration: Double
         let max_duration: Double
         let seed: UInt32?
+        var score: String? = nil
     }
 
     private struct Identity: Decodable { let service: String }
     private struct Info: Decodable { let lm_backend: String; let audio_backend: String }
-    private struct Song: Decodable { let id: String; let status: String }
+    private struct Song: Decodable {
+        struct Input: Decodable { let seed: UInt32?; let score: String? }
+        struct Entry: Decodable { let rating: Int?; let workspace: String? }
+        let id: String
+        let status: String
+        let options: Input?
+        let song: Entry?
+    }
     typealias Transport = @Sendable (URLRequest, Int) async throws -> Data
     private let port: UInt16
     private let send: Transport
@@ -78,13 +87,27 @@ public actor ACEMusic {
 
     public func generate(model: String = ACEMusic.modelID, prompt: String, lyrics: String = "",
                          duration: Double = 30, seed: UInt32? = nil, format: String = "wav") async throws -> Data {
+        try await render(model: model, prompt: prompt, lyrics: lyrics, duration: duration,
+                         seed: seed, format: format, score: nil)
+    }
+
+    /// Only the radio command generates disposable sections. Never expose cleanup through the HTTP API.
+    public func radioSection(prompt: String, score: String, duration: Double, seed: UInt32) async throws -> [Float] {
+        guard !score.isEmpty else { throw Failure.invalid }
+        let wav = try await render(model: Self.modelID, prompt: prompt, lyrics: "", duration: duration,
+                                   seed: seed, format: "wav", score: score)
+        return try RadioPCM.decode(wav, seconds: duration)
+    }
+
+    private func render(model: String, prompt: String, lyrics: String, duration: Double,
+                        seed: UInt32?, format: String, score: String?) async throws -> Data {
         guard model == Self.modelID, port > 0, (0.08...600).contains(duration),
               ["wav", "flac", "mp3"].contains(format),
               !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure.invalid }
         guard !active else { throw Failure.busy }
         active = true
         defer { active = false }
-        let options = Options(caption: prompt, lyrics: lyrics, duration: duration, max_duration: duration, seed: seed)
+        let options = Options(caption: prompt, lyrics: lyrics, duration: duration, max_duration: duration, seed: seed, score: score)
         let payload = try JSONEncoder().encode(options)
         guard payload.count <= 63_000 else { throw Failure.invalid }
         try await checkService()
@@ -96,19 +119,47 @@ public actor ACEMusic {
         }
         let path = "sessions/\(song.id)"
         let deadline = ContinuousClock.now + .seconds(1800)
-        while song.status != "complete" {
-            guard ["created", "queued", "running"].contains(song.status) else { throw Failure.failed }
-            guard ContinuousClock.now < deadline else { throw Failure.timeout }
-            try await Task.sleep(for: .seconds(1))
-            let data = try await call(path)
-            guard let updated = try? decoder.decode(Song.self, from: data), updated.id == song.id else {
-                throw Failure.failed
-            }
-            song = updated
+        if let score {
+            guard song.id.range(of: #"^[a-f0-9]{32}\z"#, options: .regularExpression) != nil,
+                  song.options?.score == score, song.options?.seed == seed else { throw Failure.radioSession }
         }
-        let audio = try await call("\(path)/\(format)", limit: 256 * 1024 * 1024)
-        guard Self.validAudio(audio, format: format) else { throw Failure.badAudio }
-        return audio
+        do {
+            while song.status != "complete" {
+                guard ["created", "queued", "running"].contains(song.status) else { throw Failure.failed }
+                guard ContinuousClock.now < deadline else { throw Failure.timeout }
+                try await Task.sleep(for: .seconds(1))
+                let data = try await call(path)
+                guard let updated = try? decoder.decode(Song.self, from: data), updated.id == song.id else {
+                    throw Failure.failed
+                }
+                song = updated
+            }
+            let audio = try await call("\(path)/\(format)", limit: 256 * 1024 * 1024)
+            guard Self.validAudio(audio, format: format) else { throw Failure.badAudio }
+            if let score {
+                // Recheck the newly minted session before removal. Leave edited, moved or rated songs alone.
+                let current = try decoder.decode(Song.self, from: await call(path))
+                guard current.id == song.id, current.status == "complete",
+                      current.options?.score == score, current.options?.seed == seed else {
+                    throw Failure.radioSession
+                }
+                if current.song?.rating == 0, current.song?.workspace == "default" {
+                    let body = try JSONEncoder().encode(["action": "delete_song", "id": song.id])
+                    _ = try await call("library", body: body)
+                } else if current.song?.rating == nil || current.song?.workspace == nil {
+                    throw Failure.radioSession
+                }
+            }
+            return audio
+        } catch {
+            if Task.isCancelled, score != nil, song.status != "complete" {
+                // Do not shut down the shared service. A partial take remains recoverable.
+                await Task.detached { [self] in
+                    _ = try? await call(path + "/stop", body: Data("{}".utf8))
+                }.value
+            }
+            throw error
+        }
     }
 
     static func validAudio(_ data: Data, format: String) -> Bool {

@@ -41,7 +41,7 @@ struct MusicAPIController: RouteCollection {
                 case .busy: status = .tooManyRequests
                 case .timeout: status = .gatewayTimeout
                 case .unavailable, .wrongService: status = .serviceUnavailable
-                case .badAudio, .failed: status = .badGateway
+                case .badAudio, .failed, .radioSession: status = .badGateway
                 }
                 throw Abort(status, reason: error.localizedDescription)
             }

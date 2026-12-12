@@ -2195,7 +2195,7 @@ struct RootCommand: ParsableCommand {
             MlxCommand.self, MLXConvertCommand.self, MLXAlignExecutorCommand.self,
             DwarfStarBenchmarkCommand.self,
             VisionCommand.self,
-            MusicCommand.self, SpeechCommand.self, EmbeddingsCommand.self,
+            MusicCommand.self, RadioCommand.self, SpeechCommand.self, EmbeddingsCommand.self,
         ]
     )
 
@@ -2495,6 +2495,8 @@ if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "__tui-preview
     } catch {
         SpeechCommand.exit(withError: error)
     }
+} else if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "radio" {
+    RadioCommand.launch(Array(CommandLine.arguments.dropFirst(2)))
 } else if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "music" {
     let args = Array(CommandLine.arguments.dropFirst(2))
     do {
