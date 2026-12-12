@@ -217,12 +217,14 @@ print(json.dumps({
 curl() {
   local code=0
   [ ! -s "$TRANSPORT_FAILURE_FILE" ] || return 7
-  command curl "$@" || code=$?
+  # Bash 3.2 can exec the external command in a background function, skipping
+  # the failure marker below. Keep that optimization inside a subshell.
+  (command curl "$@") || code=$?
   if [ "$code" -ne 0 ] && [ "$code" -ne 22 ]; then
     # A live server can time out a costly request. Fail that assertion, but
     # abort only when the bounded, non-inference availability check also fails.
-    if [ "$code" -eq 28 ] && command curl -sf --max-time "$TRANSPORT_HEALTH_TIMEOUT" \
-        "$BASE_URL/v1/models" >/dev/null 2>&1; then
+    if [ "$code" -eq 28 ] && (command curl -sf --max-time "$TRANSPORT_HEALTH_TIMEOUT" \
+        "$BASE_URL/v1/models" >/dev/null 2>&1); then
       printf 'request timeout (curl exit 28); server still reachable\n' > "$REQUEST_FAILURE_FILE"
     else
       printf 'curl exit %s at %s\n' "$code" "$BASE_URL" > "$TRANSPORT_FAILURE_FILE"

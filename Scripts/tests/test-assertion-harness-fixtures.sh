@@ -77,7 +77,11 @@ assert 'request_$i.json' in concurrent and 'resp_$i.json' in concurrent
 for helper, next_helper in (("api_call", "api_call_headers"), ("api_call_headers", "api_stream"), ("api_stream", "extract_content")):
     definition = source.split(f"{helper}() {{", 1)[1].split(f"{next_helper}() {{", 1)[0]
     assert '--fail-with-body' in definition and '${record}.request.json' in definition
-    assert 'cat "$record"' in definition
+    if helper == "api_stream":
+        # Record SSE without delaying the first token until the response ends.
+        assert '| tee "$record"' in definition and 'cat "$record"' not in definition
+    else:
+        assert 'cat "$record"' in definition
 PY
 
 python3 "$ROOT_DIR/Scripts/tests/test_assertion_response_evidence.py"
