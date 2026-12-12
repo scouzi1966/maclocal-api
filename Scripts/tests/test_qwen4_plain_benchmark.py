@@ -53,6 +53,13 @@ class Qwen4PlainTests(unittest.TestCase):
             with self.subTest(finish=finish), self.assertRaises(ValueError):
                 measure(*self.text, chunk(finish=finish), self.complete[-1])
 
+    def test_server_errors_escape_terminal_controls(self):
+        value = "invalid\x1b[2J\nreason"
+        for event, error in ((chunk(finish=value), ValueError), ({"error": value}, RuntimeError)):
+            with self.subTest(event=event), self.assertRaises(error) as caught:
+                measure(*self.text, event)
+            self.assertIn(repr(value), str(caught.exception))
+
     def test_usage_before_finish_cannot_qualify_a_run(self):
         with self.assertRaises(ValueError):
             measure(*self.text, self.complete[-1], chunk(finish="length"))
@@ -60,15 +67,17 @@ class Qwen4PlainTests(unittest.TestCase):
     def test_rejects_multiple_or_late_choices(self):
         extra = chunk("extra")
         for events in ([{"choices": extra["choices"] * 2}, *self.complete],
+                       [{"choices": [dict(extra["choices"][0], index=1)]}, *self.complete],
                        [*self.complete, extra]):
             with self.subTest(events=events), self.assertRaises(ValueError):
                 measure(*events)
 
     def test_invalid_usage(self):
-        for key, value in (("prompt_tokens", True), ("completion_tokens", 255),
+        for key, value in (("prompt_tokens", True), ("prompt_tokens", 0), ("completion_tokens", 255),
                            ("prompt_tokens_details", {"cached_tokens": False}),
                            ("prompt_tokens_details", {"cached_tokens": 1}),
                            ("prompt_tokens_per_second", None),
+                           ("completion_tokens_per_second", 0),
                            ("completion_tokens_per_second", float("inf"))):
             with self.subTest(key=key, value=value), self.assertRaises(ValueError):
                 measure(*self.complete[:-1], {"usage": dict(self.usage, **{key: value})})
