@@ -16,6 +16,12 @@ import Foundation
 /// renderer from a CDN. The page works offline only if the CDN is reachable;
 /// agents that need a fully offline UI should consume `/openapi.json` directly.
 struct OpenAPIController: RouteCollection {
+    let musicEnabled: Bool
+
+    init(musicEnabled: Bool = false) {
+        self.musicEnabled = musicEnabled
+    }
+
     func boot(routes: RoutesBuilder) throws {
         routes.get("openapi.json", use: openAPI)
         routes.get("docs", use: docs)
@@ -25,7 +31,7 @@ struct OpenAPIController: RouteCollection {
         let response = Response(status: .ok)
         response.headers.add(name: .contentType, value: "application/json")
         response.headers.add(name: .accessControlAllowOrigin, value: "*")
-        response.body = .init(string: Self.specJSON)
+        response.body = .init(string: musicEnabled ? Self.musicSpecJSON : Self.specJSON)
         return response
     }
 
@@ -56,7 +62,42 @@ struct OpenAPIController: RouteCollection {
     /// Hand-curated OpenAPI 3.1 spec. Intentionally kept compact — describes
 /// the surface agents actually call rather than every property of every
     /// payload. JSON-encoded inline so we don't fight SPM resource bundling.
-    static let specJSON: String = #"""
+    static let specJSON = schema(musicEnabled: false)
+    static let musicSpecJSON = schema(musicEnabled: true)
+
+    private static let musicPath = #"""
+        "/v1/audio/music": {
+          "post": {
+            "tags": ["audio"],
+            "summary": "Generate a song on a loopback server using ACE Music V1 Flash",
+            "description": "Requires a local non-browser client. Native mode supports WAV up to 180 seconds. Service mode also supports FLAC and MP3 up to 600 seconds.",
+            "requestBody": { "required": true, "content": { "application/json": { "schema": {
+              "type": "object", "required": ["prompt"],
+              "properties": {
+                "model": { "type": "string", "const": "ACE-Music/ACE-Music-V1-Flash" },
+                "prompt": { "type": "string", "minLength": 1 },
+                "lyrics": { "type": "string" },
+                "duration": { "type": "number", "minimum": 0.08, "maximum": 600, "default": 30 },
+                "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+                "response_format": { "type": "string", "enum": ["wav", "flac", "mp3"], "default": "wav" }
+              }
+            } } } },
+            "responses": {
+              "200": { "description": "Generated audio", "content": { "audio/wav": {}, "audio/flac": {}, "audio/mpeg": {} } },
+              "400": { "description": "Invalid request or unsupported format" },
+              "403": { "description": "Only local non-browser requests are allowed" },
+              "415": { "description": "Expected JSON" },
+              "429": { "description": "Generation is busy" },
+              "502": { "description": "Generation or export failed" },
+              "503": { "description": "Model or service unavailable" },
+              "504": { "description": "Timed out waiting for ACE Music" }
+            }
+          }
+        },
+    """#
+
+    private static func schema(musicEnabled: Bool) -> String {
+    #"""
     {
       "openapi": "3.1.0",
       "info": {
@@ -478,6 +519,7 @@ struct OpenAPIController: RouteCollection {
             "responses": { "200": { "description": "Embeddings vector(s)" } }
           }
         },
+        \#(musicEnabled ? musicPath : "")
         "/v1/audio/transcriptions": {
           "post": {
             "tags": ["audio"],
@@ -621,4 +663,5 @@ struct OpenAPIController: RouteCollection {
       }
     }
     """#
+    }
 }

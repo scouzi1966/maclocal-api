@@ -49,6 +49,7 @@ final class ACEMusicTests: XCTestCase {
     private struct RouteRenderer: MusicGenerating {
         func generate(model: String, prompt: String, lyrics: String, duration: Double,
                       seed: UInt32?, format: String) async throws -> Data {
+            XCTAssertEqual(format, "wav", "Unsupported formats must be rejected before generation")
             if prompt == "busy" { throw ACEMusic.Failure.busy }
             guard model == ACEMusic.modelID, prompt == "Jazz", duration == 30, format == "wav" else {
                 throw ACEMusic.Failure.invalid
@@ -90,15 +91,26 @@ final class ACEMusicTests: XCTestCase {
         _ = try await post(#"{"prompt":"busy"}"#, status: 429)
     }
 
+    func testOpenAPIExposesMusicOnlyWhenEnabled() throws {
+        for (spec, enabled) in [(OpenAPIController.specJSON, false), (OpenAPIController.musicSpecJSON, true)] {
+            let json = try JSONSerialization.jsonObject(with: Data(spec.utf8))
+            let root = try XCTUnwrap(json as? [String: Any])
+            let paths = try XCTUnwrap(root["paths"] as? [String: Any])
+            let music = paths["/v1/audio/music"] as? [String: Any]
+            XCTAssertEqual(music?["post"] != nil, enabled)
+        }
+    }
+
     func testOptInNativeMusicProducesWave() async throws {
         guard let path = ProcessInfo.processInfo.environment["AFM_TEST_ACE_MUSIC_MODELS"], !path.isEmpty else {
             throw XCTSkip("Set AFM_TEST_ACE_MUSIC_MODELS to an installed ACE Music V1 Flash directory.")
         }
         let service = try MusicBackend.resolve(models: path, port: nil, environment: [:]).generator()
         let audio = try await service.song(prompt: "Solo jazz piano", duration: 2, seed: 7)
-        XCTAssertGreaterThan(audio.count, 44)
+        let pcmHeaderSize = 44, waveMarkerOffset = 8
+        XCTAssertGreaterThan(audio.count, pcmHeaderSize)
         XCTAssertEqual(audio.prefix(4), Data("RIFF".utf8))
-        XCTAssertEqual(audio.dropFirst(8).prefix(4), Data("WAVE".utf8))
+        XCTAssertEqual(audio.dropFirst(waveMarkerOffset).prefix(4), Data("WAVE".utf8))
     }
 
     func testSessionAndDownloadAreLocalAndOnlySendGenerationFields() async throws {
