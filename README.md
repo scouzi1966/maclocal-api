@@ -475,6 +475,27 @@ Start with the [AFMKit public API guide](docs/afmkit-public-api.md) and the
 
 ## Build from source
 
+### Native music development branch
+
+This branch pairs AFM with an experimental AFMKit revision. To build it with
+Xcode 27, use the SDK commit in the consumer lock file. The release workflow
+continues to require a tagged SDK. For an independent Swift app, start with
+[MusicDemo](https://github.com/scouzi1966/AFMKit/tree/codex/native-ace-music/Examples/MusicDemo).
+
+```bash
+git clone --branch codex/native-ace-music --recurse-submodules https://github.com/scouzi1966/maclocal-api.git
+cd maclocal-api
+revision=$(python3 -c 'import json; print(next(p["state"]["revision"] for p in json.load(open("Package.resolved"))["pins"] if p["identity"] == "afmkit"))')
+git clone --no-checkout https://github.com/scouzi1966/AFMKit.git ../AFMKit
+git -C ../AFMKit checkout --detach "$revision"
+git -C ../AFMKit submodule update --init --recursive
+MACLOCAL_AFMKIT_PATH="$PWD/../AFMKit" Scripts/swiftpm-reliable.sh build -c release --product afm \
+  -Xswiftc -disable-upcoming-feature -Xswiftc MemberImportVisibility
+.build/release/afm music --help
+```
+
+### Tagged releases
+
 ```bash
 git clone https://github.com/scouzi1966/maclocal-api.git
 cd maclocal-api

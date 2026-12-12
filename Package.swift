@@ -25,7 +25,7 @@ if let localAFMKitPath = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WO
     // Bumping AFMKit is therefore one explicit, reviewable AFM change.
     afmKitDependency = .package(
         url: "https://github.com/scouzi1966/AFMKit.git",
-        revision: "a6b1dce26d7e76b73ab75cc034ab8921c7957bdb"
+        revision: "cc0873fb7418a86c6ab6a5ea2eee78eee2906938"
     )
 }
 
