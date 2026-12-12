@@ -1054,7 +1054,7 @@ public class Server: @unchecked Sendable {
             contextWindow: contextWindow
         ))
         // GET /openapi.json + /docs — schema discovery for self-configuring agents (T1.7).
-        try app.register(collection: OpenAPIController())
+        try app.register(collection: OpenAPIController(musicEnabled: musicEnabled))
 
         if let mlxModelID = mlxModelID,
            let mlxChatService {
