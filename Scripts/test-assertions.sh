@@ -122,15 +122,15 @@ classify_result() {
   local actual="$3"
   if [ "$status" = "PASS" ]; then
     echo "conformant"
-    return
+    return 0
   fi
   if [ "$status" = "SKIP" ]; then
     echo "capability unavailable"
-    return
+    return 0
   fi
   if echo "$actual" | grep -Eqi 'curl|HTTP|parse error|server|crash|timeout|invalid JSON|no choices'; then
     echo "engine/runtime likely"
-    return
+    return 0
   fi
   case "$group" in
     Preflight|Lifecycle|Stop|Logprobs|Cache|Concurrent|Error|Structured|Grammar|Batch|StrictWiring|UnitTest|PairwiseSmoke)
@@ -294,12 +294,10 @@ api_stream() {
   printf '%s\n' "$body" > "${record}.request.json"
   local status=0
   curl -s --fail-with-body --max-time "$REQUEST_TIMEOUT" -N \
-    -D "${record}.headers" -o "$record" "$BASE_URL/v1/chat/completions" \
+    -D "${record}.headers" "$BASE_URL/v1/chat/completions" \
     -H 'Content-Type: application/json' \
-    -d "$body" 2>/dev/null || status=$?
-  if [ -s "$record" ]; then cat "$record"
-  elif [ "$status" -ne 0 ]; then echo 'ERROR'
-  fi
+    -d "$body" 2>/dev/null | tee "$record" || status=$?
+  if [ ! -s "$record" ] && [ "$status" -ne 0 ]; then echo 'ERROR'; fi
 }
 
 # Helper: extract content from API response
@@ -858,7 +856,7 @@ if min_tier standard; then
   # Additional stop tests for standard+ tiers
   # Test: stop sequence with JSON array format
   t0=$(now_ms)
-  resp=$(api_call '{"messages":[{"role":"user","content":"Output exactly this text with no quotes or extra whitespace: AFM_ARRAY_PREFIX<AFM_ARRAY_STOP>AFM_ARRAY_SUFFIX"}],"max_tokens":100,"stream":false,"temperature":0,"stop":["<AFM_ARRAY_STOP>"]}')
+  resp=$(api_call '{"messages":[{"role":"user","content":"Output exactly this text with no quotes or extra whitespace: AFM_ARRAY_PREFIX<AFM_ARRAY_STOP>AFM_ARRAY_SUFFIX"}],"max_tokens":512,"stream":false,"temperature":0,"stop":["<AFM_ARRAY_STOP>"]}')
   content=$(echo "$resp" | extract_visible_content)
   dur=$(( $(now_ms) - t0 ))
   if [ "$content" = "AFM_ARRAY_PREFIX" ]; then
