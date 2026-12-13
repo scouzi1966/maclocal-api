@@ -1,21 +1,19 @@
 # Consuming AFMKit by URL
 
-## Development builds
+## AFMKit dependency
 
 AFM uses the same AFMKit dependency for every provider. The current source
-build pins the [merged Qwen4 and ACE Music commit](https://github.com/scouzi1966/AFMKit/commit/541a2fb1675285a702de550bfdbb42f0ce67725d).
-The consumer check accepts this revision only when the canonical URL,
-manifest, lock and resolved checkout agree. An advancing branch cannot
-change the dependency. Run `Scripts/resolve-release-dependencies.sh` to
-verify access and resolve the locked graph.
+build pins [AFMKit v0.1.18-rc.12](https://github.com/scouzi1966/AFMKit/releases/tag/v0.1.18-rc.12),
+which includes the Qwen4 and ACE Music integration. The consumer check
+verifies agreement between the canonical URL, exact version, lock and
+resolved checkout. Run `Scripts/resolve-release-dependencies.sh` to verify
+access and resolve the locked graph.
 
 ## Publishing
 
-Release mode and public eligibility reject the development pin. First
-qualify and tag AFMKit. Then update the exact semantic version in the
-manifest, lock, independent core example and release checks, and remove
-the development exception from the consumer check. Verify that the tagged
-revision is anonymously readable before publishing AFM.
+First qualify and tag AFMKit. Then update the exact semantic version in the
+manifest, lock, independent core example and release checks. Verify that the
+tagged revision is anonymously readable before publishing AFM.
 
 Before publishing a new AFM version, rollback means restoring the previous
 exact AFMKit version and its reviewed lock revision. After an AFM release, make

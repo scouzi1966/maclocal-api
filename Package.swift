@@ -21,11 +21,10 @@ if let localAFMKitPath = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WO
     // tracked manifest continues to use an immutable remote dependency.
     afmKitDependency = .package(name: "AFMKit", path: localAFMKitPath)
 } else {
-    // AFMKit #144 combines Qwen4, oQ, DFlash2 and ACE Music. Tag before publishing.
-    // Bumping AFMKit is therefore one explicit, reviewable AFM change.
+    // AFMKit #144 combines Qwen4, oQ, DFlash2 and ACE Music.
     afmKitDependency = .package(
         url: "https://github.com/scouzi1966/AFMKit.git",
-        revision: "541a2fb1675285a702de550bfdbb42f0ce67725d"
+        exact: "0.1.18-rc.12"
     )
 }
 
