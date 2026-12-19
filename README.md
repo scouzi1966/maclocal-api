@@ -377,6 +377,22 @@ afm embed
 
 For vision-language models, add `--vlm` and pass one or more files with `--media`.
 
+### Muse Glimmer 1.5 30B
+
+The [4-bit MLX conversion](https://huggingface.co/mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit)
+uses the vision loader for both text and images. Pass a local model folder
+in place of the repository ID to reuse an existing download.
+
+```bash
+model=mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit
+afm mlx -m "$model" --vlm --reasoning-effort low -s "What is the capital of Canada?"
+afm mlx -m "$model" --vlm --reasoning-effort medium --media photo.jpg -s "Describe this image."
+```
+
+Choose `low`, `medium`, `high` or `xhigh`. The template defaults to `xhigh`.
+`--max-tokens` counts reasoning and answer tokens together. Use `low` for a
+short reply. `--no-think` also selects `low` on Muse. Video is unsupported.
+
 ## Performance controls
 
 Defaults are a good starting point. Use these when the workload calls for them:

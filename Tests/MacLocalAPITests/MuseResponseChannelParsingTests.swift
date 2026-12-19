@@ -6,6 +6,29 @@ struct MuseResponseChannelParsingTests {
     typealias Controller = MLXChatCompletionsController
     typealias State = Controller.MuseResponseChannelState
 
+    @Test("Glimmer 1.5 separates private reasoning, visible updates and final text across chunk boundaries")
+    func glimmer15ChannelsAndEndOfTurn() {
+        let raw = "to=self<|message|>private<|eom|><|start|>assistant to=commentary<|message|>Checking."
+            + "<|eom|><|start|>assistant to=user<|message|>Ottawa.<|eot|>to=user<|message|>ignored"
+        let parsed = Controller.extractMuseResponseContent(from: raw)
+        #expect(parsed.reasoning == "private")
+        #expect(parsed.content == "Checking.\n\nOttawa.")
+
+        var state = State()
+        var buffer = ""
+        var output = ""
+        var reasoning = ""
+        for character in raw {
+            buffer.append(character)
+            let chunk = Controller.extractMuseResponseChannels(buffer: &buffer, state: &state)
+            output += chunk.content ?? ""
+            reasoning += chunk.reasoning ?? ""
+        }
+        #expect(state.stopReached)
+        #expect(output == parsed.content)
+        #expect(reasoning == parsed.reasoning)
+    }
+
     @Test("Muse response-template channels route reasoning and visible content")
     func museChannelsRouteReasoningAndContent() {
         let raw = "to=self<|message|>Need a concise answer.<|eom|>to=user<|message|>The sky is blue because of Rayleigh scattering.<|return|>"

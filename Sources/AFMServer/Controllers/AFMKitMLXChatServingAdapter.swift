@@ -664,6 +664,11 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
         chatTemplateKwargs: [String: AnyCodable]?
     ) -> GenerationConfig {
         var metadata = [String: AFMJSONValue]()
+        if fixedServingConfiguration.responseChannelFormat == .muse {
+            // Both streaming and collected HTTP responses pass through the
+            // controller's recipient parser. Keep the model's channel markers.
+            metadata["preserveMuseChannels"] = .bool(true)
+        }
         switch toolChoice {
         case .mode(let mode) where mode == "required":
             metadata["toolCallingMode"] = .string("required")

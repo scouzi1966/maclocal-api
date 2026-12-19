@@ -2033,6 +2033,7 @@ struct MLXChatCompletionsController: RouteCollection {
         case none
         case awaitingName
         case reasoning
+        case commentary
         case content
         case discard
         case done
@@ -2218,6 +2219,7 @@ struct MLXChatCompletionsController: RouteCollection {
                     state.nameBuf = ""
                     switch name {
                     case "self": state.channel = .reasoning
+                    case "commentary": state.channel = .commentary
                     case "user", "assistant": state.channel = .content
                     default: state.channel = .discard
                     }
@@ -2230,29 +2232,22 @@ struct MLXChatCompletionsController: RouteCollection {
                     break parseLoop
                 }
 
-            case .reasoning, .content, .discard:
-                let eomRange = buffer.range(of: "<|eom|>")
-                let returnRange = buffer.range(of: "<|return|>")
-                let nextMarker: (range: Range<String.Index>, isReturn: Bool)?
-                if let e = eomRange, let r = returnRange {
-                    nextMarker = (e.lowerBound < r.lowerBound) ? (e, false) : (r, true)
-                } else if let e = eomRange {
-                    nextMarker = (e, false)
-                } else if let r = returnRange {
-                    nextMarker = (r, true)
-                } else {
-                    nextMarker = nil
-                }
-
-                if let marker = nextMarker {
-                    let text = String(buffer[..<marker.range.lowerBound])
+            case .reasoning, .content, .commentary, .discard:
+                // Glimmer 1.5 ends turns with eot. eom only changes recipients.
+                let marker = ["<|eom|>", "<|eot|>", "<|return|>"]
+                    .compactMap { buffer.range(of: $0) }
+                    .min { $0.lowerBound < $1.lowerBound }
+                if let marker {
+                    let text = String(buffer[..<marker.lowerBound])
                     switch state.channel {
                     case .reasoning: reasoning += text
+                    case .commentary: content += text + "\n\n"
                     case .content: content += text
                     default: break
                     }
-                    buffer = String(buffer[marker.range.upperBound...])
-                    if marker.isReturn {
+                    let endTurn = buffer[marker] != "<|eom|>"
+                    buffer = String(buffer[marker.upperBound...])
+                    if endTurn {
                         state.channel = .done
                         state.stopReached = true
                     } else {
@@ -2263,7 +2258,7 @@ struct MLXChatCompletionsController: RouteCollection {
                     let text = String(buffer[buffer.startIndex..<safeEnd])
                     switch state.channel {
                     case .reasoning: reasoning += text
-                    case .content: content += text
+                    case .content, .commentary: content += text
                     default: break
                     }
                     buffer = String(buffer[safeEnd...])
@@ -2290,7 +2285,7 @@ struct MLXChatCompletionsController: RouteCollection {
         if !buffer.isEmpty {
             switch state.channel {
             case .reasoning: reasoning += buffer
-            case .content: content += buffer
+            case .content, .commentary: content += buffer
             default: break
             }
             buffer = ""
