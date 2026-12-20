@@ -19,6 +19,10 @@ actor InflightRequestRegistry {
 
     private var inflight: [String: [Registration: @Sendable () -> Void]] = [:]
 
+    // Client-supplied request IDs are not necessarily unique. Scope
+    // conversation cancellation to the owning registration.
+    private var conversations: [Registration: (conversation: String, requestID: String)] = [:]
+
     /// Number of currently-tracked requests. Useful for tests / metrics.
     var count: Int { inflight.values.reduce(0) { $0 + $1.count } }
 
@@ -30,11 +34,15 @@ actor InflightRequestRegistry {
     @discardableResult
     func register(
         id: String,
+        conversation: String? = nil,
         cancel: @escaping @Sendable () -> Void
     ) -> Registration? {
         guard !id.isEmpty else { return nil }
         let registration = Registration()
         inflight[id, default: [:]][registration] = cancel
+        if let conversation, !conversation.isEmpty, conversation.utf8.count <= 1024 {
+            conversations[registration] = (conversation, id)
+        }
         return registration
     }
 
@@ -43,10 +51,21 @@ actor InflightRequestRegistry {
     func release(id: String, registration: Registration?) {
         guard !id.isEmpty else { return }
         guard let registration else { return }
+        conversations[registration] = nil
         inflight[id]?.removeValue(forKey: registration)
         if inflight[id]?.isEmpty == true {
             inflight.removeValue(forKey: id)
         }
+    }
+
+    func cancelConversation(_ conversation: String) -> Bool {
+        let matches = conversations.filter { $0.value.conversation == conversation }
+        for (registration, owner) in matches {
+            let cancellation = inflight[owner.requestID]?[registration]
+            release(id: owner.requestID, registration: registration)
+            cancellation?()
+        }
+        return !matches.isEmpty
     }
 
     /// Cancel `id` and return whether it was found. Removes the entry as a
@@ -54,7 +73,8 @@ actor InflightRequestRegistry {
     @discardableResult
     func cancel(id: String) -> Bool {
         guard let cancellations = inflight.removeValue(forKey: id) else { return false }
-        for cancel in cancellations.values {
+        for (registration, cancel) in cancellations {
+            conversations[registration] = nil
             cancel()
         }
         return true

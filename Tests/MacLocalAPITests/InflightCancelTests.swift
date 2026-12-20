@@ -7,6 +7,40 @@ import Testing
 /// Tests for the inflight request registry that powers T1.4 (mid-stream cancel
 /// on client disconnect) and T1.5 (POST /v1/chat/completions/{id}/cancel).
 struct InflightCancelTests {
+    @Test("conversation cancellation is isolated even with a shared request ID")
+    func cancelOnlyMatchingConversation() async {
+        let registry = InflightRequestRegistry()
+        let first = TestFlag()
+        let second = TestFlag()
+        await registry.register(id: "shared", conversation: "a", cancel: { first.set() })
+        let other = await registry.register(id: "shared", conversation: "b", cancel: { second.set() })
+        #expect(await registry.cancelConversation("a"))
+        #expect(first.value)
+        #expect(!second.value)
+        #expect(await registry.count == 1)
+        #expect(await registry.cancelConversation("a") == false)
+        await registry.release(id: "shared", registration: other)
+        #expect(await registry.cancelConversation("b") == false)
+        #expect(!second.value)
+    }
+
+    #if compiler(>=6.4)
+    @Test("single-burst output uses elapsed time while multiple updates retain separate timings")
+    func streamDurations() {
+        let start = Date(timeIntervalSince1970: 0)
+        let first = start.addingTimeInterval(1)
+        let end = start.addingTimeInterval(2)
+        let burst = ChatCompletionsController.streamDurations(
+            started: start, first: first, last: first.addingTimeInterval(0.001), ended: end)
+        #expect(burst.0 == 0)
+        #expect(burst.1 == 2)
+        let multi = ChatCompletionsController.streamDurations(
+            started: start, first: first, last: end, ended: end)
+        #expect(multi.0 == 1)
+        #expect(multi.1 == 1)
+    }
+    #endif
+
 
     @Test("registry registers, fires cancel, and reports not-found after release")
     func registerThenCancelThenReleased() async {

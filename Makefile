@@ -48,10 +48,7 @@ webui: submodules
 		echo "❌ Error: webui source not found. Run 'make submodules' first."; \
 		exit 1; \
 	fi
-	@cd vendor/llama.cpp/tools/ui && npm ci && npm run build
-	@rm -rf Resources/webui
-	@mkdir -p Resources
-	@cp -R vendor/llama.cpp/tools/ui/dist Resources/webui
+	@Scripts/build-webui.sh
 	@Scripts/verify-webui.sh Resources/webui
 	@echo "✅ WebUI built: Resources/webui"
 

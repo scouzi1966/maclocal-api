@@ -356,16 +356,28 @@ public actor AFMEngine {
     private var foundationService: Any?
 
     public init(backend: AFMBackend, config: EngineConfig = EngineConfig()) {
+        self.init(backend: backend, config: config, terminalRuntime: nil)
+    }
+
+    // Bind the TUI to the same runtime that reports download metadata. The
+    // provider-neutral load callback only exposes a fraction.
+    package init(backend: AFMBackend, config: EngineConfig, terminalRuntime: AFMMLXRuntime?) {
         self.backend = backend
         self.engineConfig = config
         self.foundationDriver = nil
         switch backend {
         case .mlx(let modelID):
             do {
-                let model = try AFMMLXProviderFactory().makeModel(
-                    id: AFMModelID(rawValue: modelID),
-                    configuration: config.mlxProviderConfiguration
-                )
+                let model: AnyAFMModel
+                if let terminalRuntime {
+                    model = AnyAFMModel(AFMMLXModel(modelID: AFMModelID(rawValue: modelID),
+                        attachedService: terminalRuntime.service))
+                } else {
+                    model = try AFMMLXProviderFactory().makeModel(
+                        id: AFMModelID(rawValue: modelID),
+                        configuration: config.mlxProviderConfiguration
+                    )
+                }
                 inferenceEngine = try AFMKitInference.AFMEngine(
                     model: model,
                     maximumConcurrentRequests: max(1, config.maxConcurrent)

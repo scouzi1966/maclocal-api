@@ -1012,7 +1012,7 @@ struct MlxCommand: ParsableCommand {
                 metadata: metadata
             )
             try ensureMLXMetalLibraryAvailable(verbose: verbose)
-            try runTerminalChat(TerminalChatConfiguration(
+            var terminalConfiguration = TerminalChatConfiguration(
                 backend: .mlx(modelID: selectedModel),
                 backendName: "MLX",
                 modelName: selectedModel,
@@ -1021,7 +1021,9 @@ struct MlxCommand: ParsableCommand {
                 streaming: !noStreaming,
                 useAlternateScreen: !noAltScreen,
                 initialAttachments: resolvedMediaURLs
-            ))
+            )
+            terminalConfiguration.mlxRuntime = runtime
+            try runTerminalChat(terminalConfiguration)
             return
         }
 
@@ -2627,15 +2629,13 @@ final class MLXLoadReporter: @unchecked Sendable {
         defer { lock.unlock() }
         guard !finished, stage != .loadingModel, stage != .ready else { return }
         if stage != .resuming { stage = .downloading }
-        let info = progress.userInfo
-        download.update(
-            completed: progress.completedUnitCount,
-            total: progress.totalUnitCount,
-            now: ProcessInfo.processInfo.systemUptime,
-            completedFiles: info[AFMDownloadProgressUserInfo.completedFiles] as? Int,
-            totalFiles: info[AFMDownloadProgressUserInfo.totalFiles] as? Int,
-            currentFiles: info[AFMDownloadProgressUserInfo.currentFiles] as? [String] ?? [],
-            transports: info[AFMDownloadProgressUserInfo.currentTransports] as? [String] ?? [])
+        let now = ProcessInfo.processInfo.systemUptime
+        let previouslyComplete = download.isComplete
+        download.update(progress, now: now)
+        if download.isComplete && !previouslyComplete {
+            // A fast transition to loading can otherwise bypass the 200 ms timer.
+            write(download.line(now: now, resuming: stage == .resuming, width: columns), final: true)
+        }
     }
 
     private func updateStage(_ next: MLXLoadStage) {
@@ -2674,6 +2674,7 @@ final class MLXLoadReporter: @unchecked Sendable {
             spinnerIndex = (spinnerIndex + 1) % spinnerFrames.count
         }
         if stage == .downloading || stage == .resuming {
+            guard !download.isComplete else { return }
             line += download.line(now: now, resuming: stage == .resuming, width: columns - line.count)
         } else {
             line += stage.rawValue + String(format: " | mem %.2f GB | %.1fs",

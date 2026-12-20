@@ -344,6 +344,15 @@ struct ChatCompletionsController: RouteCollection {
         }
     }
     
+    // Foundation Models may deliver the entire answer in a single update.
+    // Report end-to-end output throughput when there is no measurable decode window.
+    static func streamDurations(started: Date, first: Date?, last: Date?, ended: Date) -> (Double, Double) {
+        let elapsed = max(0, ended.timeIntervalSince(started))
+        guard let first, let last else { return (elapsed, 0) }
+        guard last.timeIntervalSince(first) >= 0.01 else { return (0, elapsed) }
+        return (max(0, first.timeIntervalSince(started)), last.timeIntervalSince(first))
+    }
+
     private func estimateTokens(for messages: [Message]) -> Int {
         let totalText = messages.map { $0.textContent }.joined(separator: " ")
         return estimateTokens(for: totalText)
@@ -402,6 +411,7 @@ struct ChatCompletionsController: RouteCollection {
         if !streamReqId.isEmpty {
             requestRegistration = await inflightRegistry.register(
                 id: streamReqId,
+                conversation: req.headers.first(name: "X-Conversation-Id"),
                 cancel: { cancelHandle.cancel() }
             )
         } else {
@@ -446,10 +456,13 @@ struct ChatCompletionsController: RouteCollection {
                 var isFirst = true
                 var completionTokens = 0
                 var firstTokenTime: Date? = nil
+                var lastTokenTime: Date?
 
                 for try await chunk in stream {
-                    if firstTokenTime == nil {
-                        firstTokenTime = Date()
+                    try Task.checkCancellation()
+                    if !chunk.isEmpty {
+                        lastTokenTime = Date()
+                        if firstTokenTime == nil { firstTokenTime = lastTokenTime }
                     }
 
                     let streamChunk = ChatCompletionStreamResponse(
@@ -470,9 +483,9 @@ struct ChatCompletionsController: RouteCollection {
                     }
                 }
 
-                // Calculate timing metrics
-                let completionTime = Date().timeIntervalSince(firstTokenTime ?? promptStartTime)
-                let promptTime = (firstTokenTime ?? Date()).timeIntervalSince(promptStartTime)
+                try Task.checkCancellation()
+                let (promptTime, completionTime) = Self.streamDurations(
+                    started: promptStartTime, first: firstTokenTime, last: lastTokenTime, ended: Date())
                 let promptTokens = self.estimateTokens(for: processedMessages)
 
                 let usage = StreamUsage(

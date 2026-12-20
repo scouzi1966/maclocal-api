@@ -1,4 +1,5 @@
 import Foundation
+import AFMKit
 
 /// One transfer's byte counters. Time is monotonic and injected so rate,
 /// resume and pause behavior can be tested without a network or sleeps.
@@ -12,6 +13,17 @@ package struct ModelDownloadDisplay {
     private var transport: String?
 
     package init() {}
+
+    package var isComplete: Bool { total > 0 && completed == total }
+
+    package mutating func update(_ progress: Progress, now: TimeInterval) {
+        let info = progress.userInfo
+        update(completed: progress.completedUnitCount, total: progress.totalUnitCount, now: now,
+               completedFiles: info[AFMDownloadProgressUserInfo.completedFiles] as? Int,
+               totalFiles: info[AFMDownloadProgressUserInfo.totalFiles] as? Int,
+               currentFiles: info[AFMDownloadProgressUserInfo.currentFiles] as? [String] ?? [],
+               transports: info[AFMDownloadProgressUserInfo.currentTransports] as? [String] ?? [])
+    }
 
     package mutating func update(
         completed: Int64, total: Int64, now: TimeInterval,
@@ -50,7 +62,7 @@ package struct ModelDownloadDisplay {
 
     package func line(now: TimeInterval, resuming: Bool, width: Int) -> String {
         let action = resuming ? "Resuming" : "Downloading"
-        let complete = total > 0 && completed == total
+        let complete = isComplete
         var fields = [action]
         if total > 0, completed > 0 {
             let percent = 100 * Double(completed) / Double(total)
@@ -66,7 +78,7 @@ package struct ModelDownloadDisplay {
         }
         if !complete {
             if let lastChange, now - lastChange >= 5 {
-                fields.append("no new bytes for \(Self.duration(now - lastChange))")
+                fields.append("last write \(Self.duration(now - lastChange)) ago")
             } else if let first = samples.first, let last = samples.last,
                       last.time - first.time >= 0.5, last.bytes > first.bytes {
                 let rate = Double(last.bytes - first.bytes) / (last.time - first.time)
@@ -84,6 +96,30 @@ package struct ModelDownloadDisplay {
         var result = fields.joined(separator: " | ")
         if result.count > width {
             result = fields.joined(separator: " ")
+        }
+        if result.count > width {
+            // Keep meaningful units and the end of shard names on narrow terminals.
+            fields[0] = resuming ? "Resume" : "DL"
+            fields = fields.map { field in
+                field.replacingOccurrences(of: " files", with: "")
+                    .replacingOccurrences(of: " MB", with: "MB")
+                    .replacingOccurrences(of: " GB", with: "GB")
+                    .replacingOccurrences(of: " KB", with: "KB")
+            }
+            result = fields.joined(separator: " ")
+        }
+        if result.count > width {
+            guard width > 1 else { return width == 1 ? "…" : "" }
+            if let activeFile, !activeFile.isEmpty, result.hasSuffix(activeFile) {
+                let prefix = String(result.dropLast(activeFile.count))
+                let room = width - prefix.count
+                if room >= 9 {
+                    let left = (room - 1) / 2
+                    return prefix + activeFile.prefix(left) + "…" + activeFile.suffix(room - 1 - left)
+                }
+                if room >= 0 { return prefix.trimmingCharacters(in: .whitespaces) }
+            }
+            return String(result.prefix(width - 1)) + "…"
         }
         return result
     }

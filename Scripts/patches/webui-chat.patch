@@ -1,0 +1,59 @@
+--- a/src/lib/components/app/chat/ChatForm/ChatForm.svelte
++++ b/src/lib/components/app/chat/ChatForm/ChatForm.svelte
+@@ -622,6 +622,7 @@
+ 			<ChatFormActions
+ 				bind:this={chatFormActionsRef}
+ 				canSend={canSubmit}
++				{canSubmit}
+ 				class="px-3"
+ 				{disabled}
+ 				{isLoading}
+--- a/src/lib/stores/chat/index.svelte.ts
++++ b/src/lib/stores/chat/index.svelte.ts
+@@ -795,7 +795,12 @@
+ 		const streamStateForStop = this.chatStreamingStates.get(convId);
+ 		const modelForStop = streamStateForStop?.model ?? ChatService.getStreamState(convId)?.model;
+ 
+-		void ChatService.cancelServerStream(convId, modelForStop);
++		// Give AFM a chance to cancel inference before the HTTP connection closes.
++		// A non-responsive server must not prevent local Stop from working.
++		await Promise.race([
++			ChatService.cancelServerStream(convId, modelForStop),
++			new Promise<void>((resolve) => setTimeout(resolve, 750))
++		]);
+ 		// an explicit stop leaves nothing to resume and kills a pending resume retry
+ 		ChatService.clearStreamState(convId);
+ 		this.streams.cancelResumeRetry(convId);
+--- a/src/lib/stores/tools.svelte.ts
++++ b/src/lib/stores/tools.svelte.ts
+@@ -432,6 +432,10 @@
+ 	 */
+ 	async resolveServerHome(): Promise<string | null> {
+ 		if (this._serverHome !== undefined) return this._serverHome;
++		// AFM does not offer filesystem tools. Only probe a server advertising one.
++		if (!this._serverTools.some((t) => t.function.name === BuiltInTool.SERVER_FILE_GLOB_SEARCH)) {
++			return null;
++		}
+ 
+ 		try {
+ 			const res = await ToolsService.executeToolRaw(BuiltInTool.SERVER_FILE_GLOB_SEARCH, {
+--- a/src/lib/services/chat.service.ts
++++ b/src/lib/services/chat.service.ts
+@@ -33,6 +33,7 @@
+ 	StreamConnectionState
+ } from '$lib/enums';
+ import { modelsStore } from '$lib/stores/models/index.svelte';
++import { serverStore } from '$lib/stores/server.svelte';
+ import { settingsStore } from '$lib/stores/settings/index.svelte';
+ import type { DatabaseMessageExtraMcpPrompt, DatabaseMessageExtraMcpResource } from '$lib/types';
+ import type {
+@@ -1127,6 +1128,9 @@
+ 		// Include model in request if provided (required in ROUTER mode)
+ 		if (options.model) {
+ 			requestBody.model = options.model;
++		} else if (serverStore.isModelMode && serverStore.props?.model_path) {
++			// Single-model AFM servers expose their active ID as model_path.
++			requestBody.model = serverStore.props.model_path;
+ 		}
+ 
+ 		requestBody.reasoning_format = disableReasoningParsing

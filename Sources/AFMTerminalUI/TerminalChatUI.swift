@@ -8,6 +8,7 @@ public struct TerminalChatConfiguration: Sendable {
     public let backend: AFMBackend
     public let backendName: String
     public let modelName: String
+    package var mlxRuntime: AFMMLXRuntime?
     public let engine: EngineConfig
     public let generation: GenerationConfig
     public let theme: TerminalMarkdownRenderer.Theme
@@ -466,6 +467,40 @@ final class TUISignalMonitor: @unchecked Sendable {
     deinit { stop() }
 }
 
+private final class TerminalDownloadReporter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let terminal: TerminalIO
+    private var display = ModelDownloadDisplay()
+    private var resuming = false
+    private var previous = ""
+
+    init(_ terminal: TerminalIO) { self.terminal = terminal }
+
+    func transition(_ stage: MLXLoadStage) {
+        lock.withLock {
+            display = ModelDownloadDisplay()
+            resuming = stage == .resuming
+            previous = ""
+            if stage == .loadingModel {
+                terminal.clearLine()
+                terminal.write("Loading model…")
+            }
+        }
+    }
+
+    func update(_ progress: Progress) {
+        lock.withLock {
+            let now = ProcessInfo.processInfo.systemUptime
+            display.update(progress, now: now)
+            let line = display.line(now: now, resuming: resuming, width: max(1, terminal.width() - 1))
+            guard previous != line else { return }
+            previous = line
+            terminal.clearLine()
+            terminal.write(line + (display.isComplete ? "\n" : ""))
+        }
+    }
+}
+
 public final class AFMTerminalChat: @unchecked Sendable {
     private let configuration: TerminalChatConfiguration
     private let terminal: TerminalIO
@@ -494,7 +529,8 @@ public final class AFMTerminalChat: @unchecked Sendable {
         self.terminal = terminal
         self.capabilities = capabilities
         self.store = sessionStore
-        self.engine = AFMEngine(backend: configuration.backend, config: configuration.engine)
+        self.engine = AFMEngine(backend: configuration.backend, config: configuration.engine,
+                                terminalRuntime: configuration.mlxRuntime)
         self.session = TUISession(
             backend: configuration.backendName,
             model: configuration.modelName,
@@ -556,9 +592,17 @@ public final class AFMTerminalChat: @unchecked Sendable {
         let state = GenerationTaskState()
         let task = Task<String, Error> {
             do {
-                let modelID = try await engine.load { [terminal] progress in
-                    terminal.clearLine()
-                    terminal.write(String(format: "Loading model %3.0f%%", progress * 100))
+                let modelID: String
+                if let runtime = configuration.mlxRuntime {
+                    let display = TerminalDownloadReporter(terminal)
+                    let descriptor = try await runtime.load(
+                        progress: { display.update($0) }, stage: { display.transition($0) })
+                    modelID = descriptor.modelID.rawValue
+                } else {
+                    modelID = try await engine.load { [terminal] fraction in
+                        terminal.clearLine()
+                        terminal.write(String(format: "Loading model %3.0f%%", fraction * 100))
+                    }
                 }
                 await state.markFinished()
                 return modelID

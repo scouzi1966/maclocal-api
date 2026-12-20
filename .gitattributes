@@ -1,3 +1,6 @@
 # Exclude generated test reports from GitHub language statistics
 test-reports/** linguist-generated
 skills/**/test-reports/** linguist-generated
+
+# Unified diffs use a space before tab-indented or empty context lines.
+Scripts/patches/*.patch whitespace=-space-before-tab,-blank-at-eol

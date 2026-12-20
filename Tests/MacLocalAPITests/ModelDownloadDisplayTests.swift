@@ -31,7 +31,7 @@ final class ModelDownloadDisplayTests: XCTestCase {
         XCTAssertTrue(moving.contains("100.00 MB/s | ETA 39s"))
         display.update(completed: 4_100_000_000, total: 8_000_000_000, now: 7)
         let stalled = display.line(now: 7, resuming: true, width: 120)
-        XCTAssertTrue(stalled.contains("no new bytes for 5s"))
+        XCTAssertTrue(stalled.contains("last write 5s ago"))
         XCTAssertFalse(stalled.contains("/s"))
         XCTAssertFalse(stalled.contains("ETA"))
     }
@@ -47,5 +47,21 @@ final class ModelDownloadDisplayTests: XCTestCase {
         display.update(completed: size, total: size, now: 3)
         XCTAssertEqual(display.line(now: 4, resuming: false, width: 80),
                        "Downloading | 100% | 19.51 GB/19.51 GB")
+    }
+
+    func testNarrowTransferKeepsRateAndCompletion() {
+        var d = ModelDownloadDisplay()
+        d.update(completed: 1, total: 300_000_000, now: 0)
+        d.update(completed: 150_000_000, total: 300_000_000, now: 2,
+            completedFiles: 8, totalFiles: 9, currentFiles: ["model.safetensors"], transports: ["xet"])
+        let text = d.line(now: 2, resuming: false, width: 75)
+        XCTAssertLessThanOrEqual(text.count, 75)
+        for key in ["50.00%", "75.00MB/s", "ETA", "8/9", "model.safetensors"] {
+            XCTAssertTrue(text.contains(key), text)
+        }
+        XCTAssertFalse(d.isComplete)
+        d.update(completed: 300_000_000, total: 300_000_000, now: 4)
+        XCTAssertTrue(d.isComplete)
+        XCTAssertTrue(d.line(now: 4, resuming: false, width: 75).contains("100%"))
     }
 }

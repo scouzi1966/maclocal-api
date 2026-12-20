@@ -302,6 +302,7 @@ struct MLXChatCompletionsController: RouteCollection {
         if !reqId.isEmpty {
             requestRegistration = await inflightRegistry.register(
                 id: reqId,
+                conversation: req.headers.first(name: "X-Conversation-Id"),
                 cancel: { cancelHandle.cancel() }
             )
         } else {
@@ -1181,6 +1182,7 @@ struct MLXChatCompletionsController: RouteCollection {
 
                 var pendingRawTag: String? = nil
                 for try await streamChunk in res.stream {
+                    try Task.checkCancellation()
                     let piece = streamChunk.text
                     let suppressPayload = providerStopReached || streamingStopFilter.stopped
                     let providerReportedStop = streamChunk.stoppedBySequence == true
@@ -1512,6 +1514,7 @@ struct MLXChatCompletionsController: RouteCollection {
                     }
                 }
 
+                try Task.checkCancellation()
                 // === LOG IMMEDIATELY after generation, BEFORE any writer.write() calls ===
                 if self.veryVerbose {
                     if !verboseReasoningBuf.isEmpty { print("\(Self.purple)[\(Self.timestamp())] SEND reasoning:\n  \(verboseReasoningBuf)\(Self.reset)") }
@@ -1794,6 +1797,7 @@ struct MLXChatCompletionsController: RouteCollection {
                 let generationDuration = max(Date().timeIntervalSince(started), 0.001)
                 let tokPerSec = generationDuration > 0 ? Double(completionTokens) / generationDuration : 0
                 if isCancellation {
+                    req.logger.info("MLX stream cancelled")
                     if self.veryVerbose {
                         print("\(Self.orange)[\(Self.timestamp())] MLX cancelled: stream=true completion_tokens=\(completionTokens) elapsed=\(String(format: "%.2f", generationDuration))s\(Self.reset)")
                         fflush(stdout)
