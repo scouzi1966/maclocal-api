@@ -21,11 +21,10 @@ if let localAFMKitPath = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WO
     // tracked manifest continues to use an immutable remote dependency.
     afmKitDependency = .package(name: "AFMKit", path: localAFMKitPath)
 } else {
-    // AFMKit #144 combines Qwen4, oQ, DFlash2 and ACE Music. Tag before publishing.
-    // Bumping AFMKit is therefore one explicit, reviewable AFM change.
+    // All providers use the same stable release, including the Muse serving adapter.
     afmKitDependency = .package(
         url: "https://github.com/scouzi1966/AFMKit.git",
-        revision: "541a2fb1675285a702de550bfdbb42f0ce67725d"
+        exact: "0.1.19"
     )
 }
 
@@ -108,7 +107,8 @@ let package = Package(
         // highlighting. Every component is pinned so release builds cannot
         // silently pick up a new runtime ABI or regenerated parser.
         .package(url: "https://github.com/tree-sitter/tree-sitter.git", exact: "0.25.10"),
-        .package(url: "https://github.com/tree-sitter/swift-tree-sitter.git", exact: "0.25.0"),
+        // Upstream no longer advertises 0.25.0. Preserve the original locked source.
+        .package(url: "https://github.com/tree-sitter/swift-tree-sitter.git", revision: "08ef81eb8620617b55b08868126707ad72bf754f"),
         .package(url: "https://github.com/tree-sitter/tree-sitter-bash.git", revision: "a06c2e4415e9bc0346c6b86d401879ffb44058f7"),
         .package(url: "https://github.com/tree-sitter/tree-sitter-c.git", revision: "b780e47fc780ddc8da13afa35a3f4ed5c157823d"),
         .package(url: "https://github.com/tree-sitter/tree-sitter-cpp.git", revision: "8b5b49eb196bec7040441bee33b2c9a4838d6967"),

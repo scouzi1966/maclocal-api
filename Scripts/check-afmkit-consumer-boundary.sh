@@ -123,17 +123,11 @@ for dependency in package.get("dependencies", []):
     if pin is None:
         fail(f"direct dependency {identity} is absent from Package.resolved")
     requirement = descriptor.get("requirement", {})
-    if identity == "afmkit" and "revision" in requirement:
-        # This single integration commit is allowed for source builds only.
-        development_sha = "541a2fb1675285a702de550bfdbb42f0ce67725d"
-        if os.getenv("AFM_RELEASE_MODE") == "1":
-            fail("release builds require a versioned AFMKit dependency")
-        if (requirement != {"revision": [development_sha]}
-                or pin["state"] != {"revision": development_sha}
-                or descriptor["location"] != {"remote": [{"urlString": pin["location"]}]}):
-            fail("unexpected AFMKit development dependency")
-    elif identity == "afmkit" and requirement != {"exact": ["0.1.18-rc.11"]}:
-        fail("afmkit must resolve the exact 0.1.18-rc.11 release")
+    if identity == "afmkit":
+        if requirement != {"exact": ["0.1.19"]}:
+            fail("afmkit must resolve the exact 0.1.19 release")
+        if descriptor["location"] != {"remote": [{"urlString": pin["location"]}]}:
+            fail("afmkit manifest and lock must use the same URL")
     if "revision" in requirement:
         required_revision = requirement["revision"][0]
         if pin["state"]["revision"] != required_revision:
@@ -301,7 +295,7 @@ grep -Fq '.product(name: "AFMKitCore", package: "AFMKit")' "$example_manifest" |
 if grep -Fq 'package: "MacLocalAPI"' "$example_manifest"; then
   fail "independent core consumer still relies on a removed maclocal compatibility product"
 fi
-grep -Fq 'exact: "0.1.18-rc.11"' "$example_manifest" || \
+grep -Fq 'exact: "0.1.19"' "$example_manifest" || \
   fail "independent core consumer must use the exact AFMKit release"
 
 for project in pyproject.toml pyproject-next.toml; do

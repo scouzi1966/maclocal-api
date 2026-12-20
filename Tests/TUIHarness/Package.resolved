@@ -6,7 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/scouzi1966/AFMKit.git",
       "state" : {
-        "revision" : "541a2fb1675285a702de550bfdbb42f0ce67725d"
+        "revision" : "09570a2eb2cd5958b8a9312f3555bcb9ebc6990f",
+        "version" : "0.1.19"
       }
     },
     {
@@ -320,8 +321,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/tree-sitter/swift-tree-sitter.git",
       "state" : {
-        "revision" : "08ef81eb8620617b55b08868126707ad72bf754f",
-        "version" : "0.25.0"
+        "revision" : "08ef81eb8620617b55b08868126707ad72bf754f"
       }
     },
     {
