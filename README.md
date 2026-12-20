@@ -29,12 +29,12 @@
 
 ## What's new
 
-### [AFM v0.9.20](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.20)
+### [AFM v0.9.21](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.21)
 
-- Run Muse Glimmer 1.5 with four reasoning levels, image input, streaming and tool calls.
-- Run Qwen4 35B on Apple Silicon with optimized prompt processing and decoding.
-- Generate music with ACE Music V1 Flash and use `afm radio` for continuous playback.
-- Get fixes for reasoning in tool calls, legacy completions, speech synthesis and interrupted DwarfStar model downloads with [AFMKit 0.1.21](https://github.com/scouzi1966/AFMKit/releases/tag/v0.1.21).
+- `afm mlx` defaults to MLX. Use `--mlx-runtime dwarfstar` to select DwarfStar.
+- The CLI and terminal chat show download size, progress, rate, ETA and filenames. Interrupted model weights resume from the saved bytes when the server supports range requests.
+- The WebUI shows Send when you type and cancels active streams on Stop. On mobile, tap Send or press Control+Enter. By default, Enter adds a newline.
+- Affected Qwen2.5 checkpoints can answer with browser tools enabled. Fixed-model servers report unsupported model changes instead of claiming success.
 
 AFM turns an Apple Silicon Mac into a private, OpenAI-compatible AI server. Run Hugging Face MLX models or Apple’s on-device Foundation Model, then connect the clients and SDKs you already use.
 
@@ -50,26 +50,26 @@ AFM turns an Apple Silicon Mac into a private, OpenAI-compatible AI server. Run 
 ## Install
 
 > [!NOTE]
-> **Stable v0.9.20 is the recommended release.** Use `afm-next` only to
+> **Stable v0.9.21 is the recommended release.** Use `afm-next` only to
 > try a change that a later nightly adds. Check the release dates before switching.
 
-|  | Stable (v0.9.20) | Nightly (afm-next) |
+|  | Stable (v0.9.21) | Nightly (afm-next) |
 |---|---|---|
 | **Homebrew** | `brew install scouzi1966/afm/afm` | `brew install scouzi1966/afm/afm-next` |
 | **pip** | `pip install macafm` | `pip install --extra-index-url https://maclocal-ai.pages.dev/afm/wheels/simple/ macafm-next` |
-| **Release notes** | [v0.9.20](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.20) | [Latest nightly](https://github.com/scouzi1966/maclocal-api/releases) |
+| **Release notes** | [v0.9.21](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.21) | [Latest nightly](https://github.com/scouzi1966/maclocal-api/releases) |
 
 ### Install a previous version
 
 Older stable releases are kept as pinned formulae in the Homebrew tap and as version-pinned wheels on PyPI. This is useful for reproducing an issue against a specific build or rolling back without waiting for a new release.
 
-**Homebrew** keeps older stable builds in versioned formulae such as `afm@0.9.19`.
-The [0.9.19 formula](https://github.com/scouzi1966/homebrew-afm/blob/main/afm%400.9.19.rb) can coexist with stable AFM.
+**Homebrew** keeps older stable builds in versioned formulae such as `afm@0.9.20`.
+The [0.9.20 formula](https://github.com/scouzi1966/homebrew-afm/blob/main/afm%400.9.20.rb) can coexist with stable AFM.
 Skip linking it and run its binary by the full path to keep your current `afm` command unchanged.
 
 ```bash
-brew install --skip-link scouzi1966/afm/afm@0.9.19
-"$(brew --prefix scouzi1966/afm/afm@0.9.19)/bin/afm" --version
+brew install --skip-link scouzi1966/afm/afm@0.9.20
+"$(brew --prefix scouzi1966/afm/afm@0.9.20)/bin/afm" --version
 ```
 
 The [Homebrew tap](https://github.com/scouzi1966/homebrew-afm) also lists pinned nightlies.
@@ -81,9 +81,9 @@ These examples create separate virtual environments and call each binary directl
 To test the previous stable version, run
 
 ```bash
-python3 -m venv .venv-afm-0919
-.venv-afm-0919/bin/python -m pip install macafm==0.9.19
-.venv-afm-0919/bin/afm --version
+python3 -m venv .venv-afm-0920
+.venv-afm-0920/bin/python -m pip install macafm==0.9.20
+.venv-afm-0920/bin/afm --version
 ```
 
 For the October 25 nightly, use a second environment.

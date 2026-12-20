@@ -7,8 +7,8 @@ final class BuildInfoTests: XCTestCase {
     }
 
     func testBaseVersionIsNextRelease() {
-        XCTAssertEqual(BuildInfo.version, "v0.9.20")
-        let expected = BuildInfo.commit.map { "v0.9.20-\($0)" } ?? "v0.9.20"
+        XCTAssertEqual(BuildInfo.version, "v0.9.21")
+        let expected = BuildInfo.commit.map { "v0.9.21-\($0)" } ?? "v0.9.21"
         XCTAssertEqual(BuildInfo.resolvedVersion(override: nil), expected)
     }
 
