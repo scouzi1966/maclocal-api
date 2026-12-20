@@ -47,7 +47,29 @@
  import { settingsStore } from '$lib/stores/settings/index.svelte';
  import type { DatabaseMessageExtraMcpPrompt, DatabaseMessageExtraMcpResource } from '$lib/types';
  import type {
-@@ -1127,6 +1128,9 @@
+@@ -61,6 +62,9 @@
+ }
+ 
+ export class ChatService {
++	// One ephemeral cancellation key per running turn. Never persist it or put it in a URL.
++	private static stopKeys = new Map<string, string>();
++
+ 	// Per-chunk localStorage writes are throttled to at most one per
+ 	// conversation per interval (saveStreamStateThrottled). The resume offset
+ 	// only needs to be roughly current: on resume the server retransmits from
+@@ -109,8 +113,10 @@
+ 		try {
+ 			const id = streamIdentity(conversationId, model);
+ 
++			const key = ChatService.stopKeys.get(id);
++			if (!key) return;
+ 			await fetch(ChatService.buildStreamUrl(id), {
+-				headers: getAuthHeaders(),
++				headers: { ...getAuthHeaders(), 'X-AFM-Stream-Key': key },
+ 				method: 'DELETE'
+ 			});
+ 		} catch (e) {
+@@ -1127,6 +1133,9 @@
  		// Include model in request if provided (required in ROUTER mode)
  		if (options.model) {
  			requestBody.model = options.model;
@@ -57,3 +79,36 @@
  		}
  
  		requestBody.reasoning_format = disableReasoningParsing
+@@ -1217,6 +1226,7 @@
+ 			}
+ 		}
+ 
++		let pending: { id: string; key: string } | undefined;
+ 		try {
+ 			const headers: Record<string, string> = { ...getJsonHeaders() };
+ 
+@@ -1224,7 +1234,13 @@
+ 			// server side replay buffer and powers discoverActiveStream on tab reopen. with an explicit
+ 			// model the ::model suffix keeps the per model session distinct
+ 			if (stream && conversationId) {
+-				headers[HEADERS.X_CONVERSATION_ID_HEADER] = streamIdentity(conversationId, options.model);
++				const id = streamIdentity(conversationId, options.model);
++				const key = Array.from(crypto.getRandomValues(new Uint8Array(16)))
++					.map((b) => b.toString(16).padStart(2, '0')).join('');
++				pending = { id, key };
++				ChatService.stopKeys.set(id, key);
++				headers[HEADERS.X_CONVERSATION_ID_HEADER] = id;
++				headers['X-AFM-Stream-Key'] = key;
+ 				// persist the pending stream before the fetch: a reload during the model load or
+ 				// the prompt processing must still find its way back to the session once it exists
+ 				ChatService.saveStreamState(conversationId, 0, options.model ?? null);
+@@ -1315,5 +1331,9 @@
+ 			}
+ 
+ 			throw userFriendlyError;
++		} finally {
++			if (pending && ChatService.stopKeys.get(pending.id) === pending.key) {
++				ChatService.stopKeys.delete(pending.id);
++			}
+ 		}
+ 	}

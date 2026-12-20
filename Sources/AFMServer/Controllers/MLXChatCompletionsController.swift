@@ -303,6 +303,7 @@ struct MLXChatCompletionsController: RouteCollection {
             requestRegistration = await inflightRegistry.register(
                 id: reqId,
                 conversation: req.headers.first(name: "X-Conversation-Id"),
+                streamKey: req.headers.first(name: "X-AFM-Stream-Key"),
                 cancel: { cancelHandle.cancel() }
             )
         } else {

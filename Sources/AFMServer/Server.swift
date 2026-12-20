@@ -1015,7 +1015,11 @@ public class Server: @unchecked Sendable {
             app.delete("v1", "stream") { req async throws -> Response in
                 guard let id = req.query[String.self, at: "conv_id"], !id.isEmpty,
                       id.utf8.count <= 1024 else { throw Abort(.badRequest, reason: "Invalid conv_id.") }
-                let cancelled = await req.inflightRegistry.cancelConversation(id)
+                guard let key = req.headers.first(name: "X-AFM-Stream-Key"),
+                      key.utf8.count == 32, key.allSatisfy(\.isHexDigit) else {
+                    throw Abort(.badRequest, reason: "Missing or invalid stream key.")
+                }
+                let cancelled = await req.inflightRegistry.cancelConversation(id, streamKey: key)
                 return try Self.jsonResponse(["cancelled": cancelled])
             }
         }

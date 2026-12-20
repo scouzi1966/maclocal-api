@@ -236,19 +236,7 @@ if $DO_WEBUI; then
     log_error "Did submodules initialize correctly?"
     exit 1
   fi
-  (
-    cd "$WEBUI_DIR"
-    npm ci
-    npm run build
-  )
-  WEBUI_DIST="$WEBUI_DIR/dist"
-  if [ ! -f "$WEBUI_DIST/index.html" ]; then
-    log_error "WebUI build did not produce $WEBUI_DIST/index.html"
-    exit 1
-  fi
-  rm -rf "$ROOT_DIR/Resources/webui"
-  mkdir -p "$ROOT_DIR/Resources"
-  cp -R "$WEBUI_DIST" "$ROOT_DIR/Resources/webui"
+  "$SCRIPTS_DIR/build-webui.sh"
   "$SCRIPTS_DIR/verify-webui.sh" "$ROOT_DIR/Resources/webui"
   log_info "WebUI artifacts copied to Resources/webui"
 else

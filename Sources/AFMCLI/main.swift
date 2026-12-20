@@ -2580,6 +2580,7 @@ final class MLXLoadReporter: @unchecked Sendable {
     private let lock = NSLock()
     private var stage: MLXLoadStage = .checkingCache
     private var download = ModelDownloadDisplay()
+    private var loadFraction: Double?
     private var timer: DispatchSourceTimer?
     private var finished = false
     private var startedAt = ProcessInfo.processInfo.systemUptime
@@ -2621,6 +2622,14 @@ final class MLXLoadReporter: @unchecked Sendable {
         timer.setEventHandler { [weak self] in self?.renderTick() }
         self.timer = timer
         timer.resume()
+    }
+
+    // Provider-neutral evaluation progress has no byte count or transport.
+    func updateLoadFraction(_ fraction: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished, fraction.isFinite else { return }
+        loadFraction = min(1, max(0, fraction))
     }
 
     func updateDownload(_ progress: Progress) {
@@ -2673,7 +2682,9 @@ final class MLXLoadReporter: @unchecked Sendable {
             line = "[\(spinnerFrames[spinnerIndex])] "
             spinnerIndex = (spinnerIndex + 1) % spinnerFrames.count
         }
-        if stage == .downloading || stage == .resuming {
+        if let loadFraction {
+            line += String(format: "Loading model %.2f%%", loadFraction * 100)
+        } else if stage == .downloading || stage == .resuming {
             guard !download.isComplete else { return }
             line += download.line(now: now, resuming: stage == .resuming, width: columns - line.count)
         } else {

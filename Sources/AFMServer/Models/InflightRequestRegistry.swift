@@ -21,7 +21,7 @@ actor InflightRequestRegistry {
 
     // Client-supplied request IDs are not necessarily unique. Scope
     // conversation cancellation to the owning registration.
-    private var conversations: [Registration: (conversation: String, requestID: String)] = [:]
+    private var conversations: [Registration: (conversation: String, key: String, requestID: String)] = [:]
 
     /// Number of currently-tracked requests. Useful for tests / metrics.
     var count: Int { inflight.values.reduce(0) { $0 + $1.count } }
@@ -35,13 +35,15 @@ actor InflightRequestRegistry {
     func register(
         id: String,
         conversation: String? = nil,
+        streamKey: String? = nil,
         cancel: @escaping @Sendable () -> Void
     ) -> Registration? {
         guard !id.isEmpty else { return nil }
         let registration = Registration()
         inflight[id, default: [:]][registration] = cancel
-        if let conversation, !conversation.isEmpty, conversation.utf8.count <= 1024 {
-            conversations[registration] = (conversation, id)
+        if let conversation, !conversation.isEmpty, conversation.utf8.count <= 1024,
+           let streamKey, streamKey.utf8.count == 32, streamKey.allSatisfy(\.isHexDigit) {
+            conversations[registration] = (conversation, streamKey, id)
         }
         return registration
     }
@@ -58,14 +60,15 @@ actor InflightRequestRegistry {
         }
     }
 
-    func cancelConversation(_ conversation: String) -> Bool {
-        let matches = conversations.filter { $0.value.conversation == conversation }
-        for (registration, owner) in matches {
-            let cancellation = inflight[owner.requestID]?[registration]
-            release(id: owner.requestID, registration: registration)
-            cancellation?()
-        }
-        return !matches.isEmpty
+    /// Both values must match a single live turn. A stale Stop must not
+    /// cancel a follow-up or a different client using the same conversation.
+    func cancelConversation(_ conversation: String, streamKey: String) -> Bool {
+        let matches = conversations.filter { $0.value.conversation == conversation && $0.value.key == streamKey }
+        guard matches.count == 1, let (registration, owner) = matches.first,
+              let cancel = inflight[owner.requestID]?[registration] else { return false }
+        release(id: owner.requestID, registration: registration)
+        cancel()
+        return true
     }
 
     /// Cancel `id` and return whether it was found. Removes the entry as a
