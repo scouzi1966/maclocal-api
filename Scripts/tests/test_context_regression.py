@@ -51,6 +51,17 @@ class ContextRegressionTests(unittest.TestCase):
             gate.main()
         self.assertEqual(error.exception.code, 2)
 
+    def test_noninteger_throughput_boundary_is_inclusive(self):
+        for limit, expected in [(10, 11.7), (3, 12.61)]:
+            for speed, passed in [(expected, True), (expected - 0.000001, False)]:
+                with self.subTest(limit=limit, speed=speed), patch.object(
+                    gate, "load_run", side_effect=[self.fixture(13), self.fixture(speed)]
+                ):
+                    result = gate.compare(Path("old"), Path("new"), limit)
+                    self.assertEqual(result["passed"], passed)
+                    if passed:
+                        self.assertEqual(result["cells"][1]["delta_percent"], -limit)
+
     def test_equal_passes(self):
         result = self.check(self.fixture(), self.fixture())
         self.assertTrue(result["passed"])

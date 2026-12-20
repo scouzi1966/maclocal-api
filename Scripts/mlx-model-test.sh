@@ -236,7 +236,7 @@ while [ $i -lt ${#args[@]} ]; do
       ;;
     --tests)
       i=$((i + 1))
-      if [ $i -ge ${#args[@]} ]; then
+      if [ $i -ge ${#args[@]} ] || [ -z "${args[$i]}" ]; then
         echo "Error: --tests requires a comma-separated list of test numbers (1-indexed)" >&2
         exit 1
       fi
@@ -258,8 +258,8 @@ OPTIONS
                         Comma-separated list of CLI tools, e.g. claude,codex,qwen
                         Optional batch mode prefix: 0 = one big swoop (default),
                         1 = test by test. E.g. --smart 1:claude,codex
-  --tests <list>        Run only specific test numbers (1-indexed, comma-separated)
-                        E.g. --tests 1,5,10 runs only tests 1, 5, and 10
+  --tests <list>        Run specific test numbers or ranges (1-indexed, comma-separated)
+                        E.g. --tests 1,5-7 runs only tests 1, 5, 6 and 7
   --reanalyse <jsonl>   Re-run smart analysis on existing JSONL results (no tests)
                         Implies --smart. Combine with --smart to pick tools.
   --afm <flags>         Extra CLI flags passed to afm server (quoted string)
@@ -557,64 +557,8 @@ if [ -n "$STALE_PID" ]; then
 fi
 
 mkdir -p "$(dirname "$RESULTS_FILE")" "$SERVER_LOG_DIR"
-> "$RESULTS_FILE"
 CAPABILITY_CACHE_DIR="$SERVER_LOG_DIR/capabilities"
 mkdir -p "$CAPABILITY_CACHE_DIR"
-
-# ── Capture test run metadata (version, command) ─────────────────────────────
-AFM_VERSION=$("$AFM" --version 2>/dev/null || echo "unknown")
-AFM_RESOLVED_PATH=$(command -v "$AFM" 2>/dev/null || printf '%s' "$AFM")
-AFM_BINARY_DIGEST=$(shasum -a 256 "$AFM_RESOLVED_PATH" | awk '{print $1}')
-TEST_COMMAND="mlx-model-test.sh $*"
-PROMPTS_FILE_METADATA=""
-PROMPTS_SNAPSHOT_NAME=""
-PROMPTS_FILE_SHA256=""
-if [ -n "$PROMPTS_FILE" ]; then
-  PROMPTS_FILE_METADATA=$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve())' "$PROMPTS_FILE")
-  PROMPTS_SNAPSHOT_CAPTURE=$(PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
-import json
-import sys
-from mlx_model_test_config import capture_prompts_snapshot
-
-try:
-    snapshot, digest = capture_prompts_snapshot(sys.argv[1], sys.argv[2])
-except (OSError, ValueError) as error:
-    print(f"Error: failed to capture prompt snapshot: {error}", file=sys.stderr)
-    raise SystemExit(2)
-print(json.dumps({"path": str(snapshot), "sha256": digest}))
-' "$PROMPTS_FILE" "$RESULTS_FILE")
-  PROMPTS_SNAPSHOT_STATUS=$?
-  if [ "$PROMPTS_SNAPSHOT_STATUS" -ne 0 ]; then
-    exit 1
-  fi
-  PROMPTS_SNAPSHOT_PATH=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["path"])' "$PROMPTS_SNAPSHOT_CAPTURE")
-  PROMPTS_FILE_SHA256=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["sha256"])' "$PROMPTS_SNAPSHOT_CAPTURE")
-  PROMPTS_SNAPSHOT_NAME=$(basename "$PROMPTS_SNAPSHOT_PATH")
-  PROMPTS_FILE="$PROMPTS_SNAPSHOT_PATH"
-fi
-export AFM_VERSION AFM_RESOLVED_PATH AFM_BINARY_DIGEST TEST_COMMAND PROMPTS_FILE_METADATA
-export PROMPTS_SNAPSHOT_NAME PROMPTS_FILE_SHA256
-
-# Write metadata record as first JSONL line
-python3 -c '
-import datetime
-import json
-import os
-
-record = {
-    "_meta": True,
-    "afm_version": os.environ["AFM_VERSION"],
-    "test_command": os.environ["TEST_COMMAND"],
-    "afm_binary": os.environ["AFM_RESOLVED_PATH"],
-    "afm_binary_sha256": os.environ["AFM_BINARY_DIGEST"],
-    "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-}
-if os.environ.get("PROMPTS_FILE_METADATA"):
-    record["prompts_file"] = os.environ["PROMPTS_FILE_METADATA"]
-    record["prompts_snapshot"] = os.environ["PROMPTS_SNAPSHOT_NAME"]
-    record["prompts_sha256"] = os.environ["PROMPTS_FILE_SHA256"]
-print(json.dumps(record, separators=(",", ":")))
-' >> "$RESULTS_FILE"
 
 # ── Select models before expanding prompt templates ──────────────────────────
 MODELS=()
@@ -726,6 +670,9 @@ fi
 
 PARSED_CONFIG=""
 if [ -n "$PROMPTS_FILE" ]; then
+  # Validate and snapshot the same private copy even if the input later changes.
+  RECOVERED_PROMPTS_TEMP=$(mktemp "$SERVER_LOG_DIR/.prompt-input.XXXXXXXX") || exit 1
+  cat "$PROMPTS_FILE" > "$RECOVERED_PROMPTS_TEMP" || exit 1
   PARSED_CONFIG=$(PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
 import json, sys
 from mlx_model_test_config import parse_prompts_file, select_prompt_runs
@@ -734,9 +681,87 @@ try:
     print(json.dumps(select_prompt_runs(config, sys.argv[3:], default_model=sys.argv[2])))
 except (OSError, ValueError) as error:
     sys.exit(f"Invalid prompt selection: {error}")
-' "$PROMPTS_FILE" "$NIGHTLY_DEFAULT" "${MODELS[@]}") || exit 1
+' "$RECOVERED_PROMPTS_TEMP" "$NIGHTLY_DEFAULT" "${MODELS[@]}") || exit 1
   echo "=== Loaded prompts file: $PROMPTS_FILE ==="
 fi
+
+if [ -n "$PARSED_CONFIG" ]; then
+  num_runs=$(printf '%s\n' "$PARSED_CONFIG" | python3 -c "import json,sys; print(len(json.load(sys.stdin)['runs']))") || exit 1
+else
+  num_runs=${#MODELS[@]}
+fi
+
+# Validate the entire selection before launching any model, including plain runs.
+selected_indices=$(PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
+import sys
+from mlx_model_test_config import selected_test_indices
+try:
+    print(*selected_test_indices(sys.argv[1], int(sys.argv[2])))
+except ValueError as error:
+    sys.exit(f"Invalid --tests selection: {error}")
+' "$TEST_INDICES" "$num_runs") || exit 1
+read -r -a run_indices <<< "$selected_indices"
+if [ -n "$TEST_INDICES" ]; then
+  echo "=== Running tests: $TEST_INDICES (of $num_runs total) ==="
+else
+  echo "=== $num_runs test run(s) ==="
+fi
+echo ""
+
+# ── Capture test run metadata (version, command) ─────────────────────────────
+AFM_VERSION=$("$AFM" --version 2>/dev/null || echo "unknown")
+AFM_RESOLVED_PATH=$(command -v "$AFM" 2>/dev/null || printf '%s' "$AFM")
+AFM_BINARY_DIGEST=$(shasum -a 256 "$AFM_RESOLVED_PATH" | awk '{print $1}')
+TEST_COMMAND="mlx-model-test.sh $*"
+PROMPTS_FILE_METADATA=""
+PROMPTS_SNAPSHOT_NAME=""
+PROMPTS_FILE_SHA256=""
+if [ -n "$PROMPTS_FILE" ]; then
+  PROMPTS_FILE_METADATA=$(python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).resolve())' "$PROMPTS_FILE")
+  PROMPTS_SNAPSHOT_CAPTURE=$(PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -c '
+import json
+import sys
+from mlx_model_test_config import capture_prompts_snapshot
+
+try:
+    snapshot, digest = capture_prompts_snapshot(sys.argv[1], sys.argv[2])
+except (OSError, ValueError) as error:
+    print(f"Error: failed to capture prompt snapshot: {error}", file=sys.stderr)
+    raise SystemExit(2)
+print(json.dumps({"path": str(snapshot), "sha256": digest}))
+' "$RECOVERED_PROMPTS_TEMP" "$RESULTS_FILE")
+  PROMPTS_SNAPSHOT_STATUS=$?
+  if [ "$PROMPTS_SNAPSHOT_STATUS" -ne 0 ]; then
+    exit 1
+  fi
+  PROMPTS_SNAPSHOT_PATH=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["path"])' "$PROMPTS_SNAPSHOT_CAPTURE")
+  PROMPTS_FILE_SHA256=$(python3 -c 'import json, sys; print(json.loads(sys.argv[1])["sha256"])' "$PROMPTS_SNAPSHOT_CAPTURE")
+  PROMPTS_SNAPSHOT_NAME=$(basename "$PROMPTS_SNAPSHOT_PATH")
+  PROMPTS_FILE="$PROMPTS_SNAPSHOT_PATH"
+fi
+export AFM_VERSION AFM_RESOLVED_PATH AFM_BINARY_DIGEST TEST_COMMAND PROMPTS_FILE_METADATA
+export PROMPTS_SNAPSHOT_NAME PROMPTS_FILE_SHA256
+
+# Write metadata record as first JSONL line
+python3 -c '
+import datetime
+import json
+import os
+
+record = {
+    "_meta": True,
+    "afm_version": os.environ["AFM_VERSION"],
+    "test_command": os.environ["TEST_COMMAND"],
+    "afm_binary": os.environ["AFM_RESOLVED_PATH"],
+    "afm_binary_sha256": os.environ["AFM_BINARY_DIGEST"],
+    "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+}
+if os.environ.get("PROMPTS_FILE_METADATA"):
+    record["prompts_file"] = os.environ["PROMPTS_FILE_METADATA"]
+    record["prompts_snapshot"] = os.environ["PROMPTS_SNAPSHOT_NAME"]
+    record["prompts_sha256"] = os.environ["PROMPTS_FILE_SHA256"]
+print(json.dumps(record, separators=(",", ":")))
+' > "$RESULTS_FILE" || exit 1
 
 # ── Helper: get run config for a model/variant ────────────────────────────────
 
@@ -940,13 +965,13 @@ PYEOF
 missing_required_capabilities() {
   local run_config="$1"
   local capability_file="$2"
-  _RUN_CONFIG="$run_config" python3 - "$capability_file" <<'PYEOF'
+  # Feed JSON through stdin and the Python script through fd 3 to avoid ARG_MAX.
+  python3 /dev/fd/3 "$capability_file" <<< "$run_config" 3<<'PYEOF'
 import json
-import os
 import pathlib
 import sys
 
-required = set(json.loads(os.environ["_RUN_CONFIG"]).get("requires") or [])
+required = set(json.load(sys.stdin).get("requires") or [])
 available = set(json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")))
 print(", ".join(sorted(required - available)))
 PYEOF
@@ -955,12 +980,13 @@ PYEOF
 record_skipped_run() {
   local run_config="$1"
   local reason="$2"
-  _RUN_CONFIG="$run_config" _SKIP_REASON="$reason" PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 - <<'PYEOF' >> "$RESULTS_FILE"
+  _SKIP_REASON="$reason" PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 /dev/fd/3 <<< "$run_config" 3<<'PYEOF' >> "$RESULTS_FILE"
 import json
 import os
+import sys
 from mlx_model_test_oracle import skipped_run_records
 
-config = json.loads(os.environ["_RUN_CONFIG"])
+config = json.load(sys.stdin)
 for record in skipped_run_records(config, reason=os.environ["_SKIP_REASON"]):
     print(json.dumps(record))
 PYEOF
@@ -970,12 +996,13 @@ record_failed_run() {
   local run_config="$1"
   local error_message="$2"
   local load_time="$3"
-  _RUN_CONFIG="$run_config" _ERROR_MESSAGE="$error_message" _LOAD_TIME="$load_time" PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 - <<'PYEOF' >> "$RESULTS_FILE"
+  _ERROR_MESSAGE="$error_message" _LOAD_TIME="$load_time" PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 /dev/fd/3 <<< "$run_config" 3<<'PYEOF' >> "$RESULTS_FILE"
 import json
 import os
+import sys
 from mlx_model_test_oracle import failed_run_records
 
-config = json.loads(os.environ["_RUN_CONFIG"])
+config = json.load(sys.stdin)
 for record in failed_run_records(
     config,
     error=os.environ["_ERROR_MESSAGE"],
@@ -1002,17 +1029,17 @@ send_prompt() {
 
   # Build config JSON with display_name and prompt_text injected
   local send_config
-  send_config=$(echo "$run_config" | python3 -c "
+  send_config=$(printf '%s\n%s' "$run_config" "$prompt_text" | python3 -c "
 import json, sys
-c = json.load(sys.stdin)
+c = json.loads(sys.stdin.readline())
 c['display_name'] = sys.argv[1]
-c['prompt_text'] = sys.argv[2]
-c['prompt_idx'] = int(sys.argv[3])
+c['prompt_text'] = sys.stdin.read()
+c['prompt_idx'] = int(sys.argv[2])
 print(json.dumps(c))
-" "$display_name" "$prompt_text" "$pidx")
+" "$display_name" "$pidx")
 
   # Single python3 block: builds OpenAI SDK call, sends request, outputs JSONL result
-  METRICS=$(_SEND_CONFIG="$send_config" PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 - "$PORT" "$load_time" "$TIMEOUT_GENERATE" <<'SEND_PYEOF'
+  METRICS=$(PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 /dev/fd/3 "$PORT" "$load_time" "$TIMEOUT_GENERATE" <<< "$send_config" 3<<'SEND_PYEOF'
 import json, sys, time, os
 from mlx_model_test_oracle import (
     classify_result_likelihood,
@@ -1023,8 +1050,7 @@ from mlx_model_test_oracle import (
     transport_failure_record,
 )
 
-# Read config from env var (stdin used by heredoc)
-config = json.loads(os.environ['_SEND_CONFIG'])
+config = json.load(sys.stdin)
 port = int(sys.argv[1])
 load_time = float(sys.argv[2])
 timeout = int(sys.argv[3])
@@ -1280,11 +1306,10 @@ SEND_PYEOF
   )
 
   if ! printf '%s' "$METRICS" | python3 -c 'import json,sys; json.load(sys.stdin)' >/dev/null 2>&1; then
-    local raw_metrics="$METRICS"
-    METRICS=$(_RAW_METRICS="$raw_metrics" _SEND_CONFIG="$send_config" _LOAD_TIME="$load_time" PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 - <<'PYEOF'
-import json, os
+    METRICS=$(_RAW_METRICS="${METRICS:0:400}" _LOAD_TIME="$load_time" PYTHONPATH="$SCRIPT_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 /dev/fd/3 <<< "$send_config" 3<<'PYEOF'
+import json, os, sys
 from mlx_model_test_oracle import transport_failure_record
-config = json.loads(os.environ['_SEND_CONFIG'])
+config = json.load(sys.stdin)
 print(json.dumps(transport_failure_record(
     config,
     prompt=config.get('prompt_text', ''),
@@ -1472,10 +1497,10 @@ PYEOF
   )
   run_config=$(python3 -c '
 import json, sys
-config = json.loads(sys.argv[1])
-config["safe_partial_cache_miss"] = sys.argv[2] == "true"
+config = json.load(sys.stdin)
+config["safe_partial_cache_miss"] = sys.argv[1] == "true"
 print(json.dumps(config))
-' "$run_config" "$safe_partial_cache_miss")
+' "$safe_partial_cache_miss" <<< "$run_config")
   if [ "$safe_partial_cache_miss" = "true" ]; then
     echo "  Cache oracle: recurrent hybrid; marked scenarios may use a safe cold fallback"
   fi
@@ -1512,41 +1537,8 @@ print(json.dumps(config))
 
 # ── Main test loop ────────────────────────────────────────────────────────────
 
-if [ -n "$PARSED_CONFIG" ]; then
-  # Prompts file mode: iterate runs from the file
-  num_runs=$(printf '%s\n' "$PARSED_CONFIG" | python3 -c "import json,sys; print(len(json.load(sys.stdin)['runs']))")
-
-  # Parse --tests filter into a set of 0-indexed run indices
-  TESTS_SET=""
-  if [ -n "$TEST_INDICES" ]; then
-    TESTS_SET=$(python3 -c "
-import sys
-indices = sys.argv[1]
-# Parse comma-separated 1-indexed numbers into 0-indexed set
-nums = set()
-for part in indices.split(','):
-    part = part.strip()
-    if '-' in part:
-        a, b = part.split('-', 1)
-        for n in range(int(a), int(b)+1):
-            nums.add(n - 1)
-    elif part.isdigit():
-        nums.add(int(part) - 1)
-print(','.join(str(n) for n in sorted(nums)))
-" "$TEST_INDICES")
-    echo "=== Running tests: $TEST_INDICES (of $num_runs total) ==="
-  else
-    echo "=== $num_runs test run(s) ==="
-  fi
-  echo ""
-
-  for ((ri=0; ri<num_runs; ri++)); do
-    # --tests filter: skip runs not in the set
-    if [ -n "$TESTS_SET" ]; then
-      if ! echo ",$TESTS_SET," | grep -q ",$ri,"; then
-        continue
-      fi
-    fi
+for ri in "${run_indices[@]}"; do
+  if [ -n "$PARSED_CONFIG" ]; then
     run_config=$(get_run_config "$ri") || exit 1
     skip=$(echo "$run_config" | python3 -c "import json,sys; print(json.load(sys.stdin).get('skip', False))")
     if [ "$skip" = "True" ]; then
@@ -1561,19 +1553,11 @@ print(name)
       echo ""
       continue
     fi
-    run_test "$run_config" "$((ri+1))" "$num_runs"
-  done
-
-else
-  # No prompts file — legacy mode
-  total=${#MODELS[@]}
-  idx=0
-  for model in "${MODELS[@]}"; do
-    idx=$((idx + 1))
-    run_config=$(get_legacy_config "$model") || exit 1
-    run_test "$run_config" "$idx" "$total"
-  done
-fi
+  else
+    run_config=$(get_legacy_config "${MODELS[$ri]}") || exit 1
+  fi
+  run_test "$run_config" "$((ri+1))" "$num_runs"
+done
 
 echo "=== All tests complete. Results in $RESULTS_FILE ==="
 echo ""

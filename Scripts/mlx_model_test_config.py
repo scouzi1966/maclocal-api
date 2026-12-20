@@ -301,22 +301,39 @@ def expand_template_runs(config: dict, models: list[str]) -> dict:
 
 
 def select_prompt_runs(config: dict, models: list[str], *, default_model: str = "") -> dict:
-    """Resolve unnamed templates and apply global prompts to extra selected models."""
+    """Resolve templates and retain selected models for shared or fallback prompts."""
     runs = config["runs"]
+    if not runs and not config["all"]:
+        raise ValueError("no prompts to run")
     if not models and (not runs or any(not run["model"] for run in runs)):
         if not default_model:
             raise ValueError("choose --model, --models or --nightly for unnamed prompts")
         models = [default_model]
 
     selected = expand_template_runs(config, models)
-    if selected["all"]:
-        explicit = {run["model"] for run in selected["runs"]}
-        for model in models:
-            if model not in explicit:
-                selected["runs"].append({"model": model})
-    if not selected["runs"]:
-        raise ValueError("no prompts to run")
+    explicit = {run["model"] for run in selected["runs"]}
+    for model in models:
+        if model not in explicit:
+            selected["runs"].append({"model": model})
+            explicit.add(model)
     return selected
+
+
+def selected_test_indices(selection: str, count: int) -> list[int]:
+    """Validate one-based test numbers and ranges, returning zero-based indices in plan order."""
+    if not selection:
+        return list(range(count))
+    indices = set()
+    for item in selection.split(","):
+        match = re.fullmatch(r"([0-9]+)(?:\s*-\s*([0-9]+))?", item.strip())
+        if not match:
+            raise ValueError(f"expected a test number or range, got {item!r}")
+        start = int(match[1])
+        end = int(match[2]) if match[2] else start
+        if not 1 <= start <= end <= count:
+            raise ValueError(f"expected ascending numbers in 1..{count}, got {item!r}")
+        indices.update(range(start - 1, end))
+    return sorted(indices)
 
 
 def parse_ai_intent_specs(filepath: str | Path) -> dict[str, dict[str, list[str]]]:
