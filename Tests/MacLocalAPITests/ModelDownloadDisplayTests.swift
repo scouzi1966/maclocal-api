@@ -36,6 +36,30 @@ final class ModelDownloadDisplayTests: XCTestCase {
         XCTAssertFalse(stalled.contains("ETA"))
     }
 
+    func testXetRateIncludesBufferingAndExcludesCachedPrefix() {
+        var display = ModelDownloadDisplay()
+        let cached: Int64 = 4_000_000_000
+        func update(_ bytes: Int64, _ time: TimeInterval) -> String {
+            display.update(completed: cached + bytes, total: 20_000_000_000,
+                           now: time, transports: ["xet"])
+            return display.line(now: time, resuming: true, width: 140)
+        }
+        _ = update(0, 0)
+        XCTAssertFalse(update(322_000, 1).contains("ETA"))
+        let waiting = update(322_000, 35)
+        XCTAssertTrue(waiting.contains("saves in batches"))
+        XCTAssertTrue(waiting.contains("last write 34s ago"))
+        XCTAssertFalse(waiting.contains("/s"))
+        _ = update(134_000_000, 36)
+        let burst = update(4_000_000_000, 40)
+        XCTAssertTrue(burst.contains("100.00 MB/s | ETA 2m00s"), burst)
+        XCTAssertFalse(update(4_000_000_000, 46).contains("ETA"))
+        XCTAssertTrue(update(8_000_000_000, 80).contains("100.00 MB/s | ETA 1m20s"))
+        display.update(completed: 1, total: 40_000_000, now: 81)
+        display.update(completed: 100_001, total: 40_000_000, now: 82)
+        XCTAssertTrue(display.line(now: 82, resuming: false, width: 120).contains("100.00 KB/s"))
+    }
+
     func testResetUnknownTotalAndCompletion() {
         var display = ModelDownloadDisplay()
         display.update(completed: 512, total: -1, now: 0)

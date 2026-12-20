@@ -32,7 +32,7 @@
 ### [AFM v0.9.21](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.21)
 
 - `afm mlx` defaults to MLX. Use `--mlx-runtime dwarfstar` to select DwarfStar.
-- The CLI and terminal chat show download size, progress, rate, ETA and filenames. Interrupted model weights resume from the saved bytes when the server supports range requests.
+- The CLI and terminal chat show download size, progress, rate, ETA and filenames. Interrupted model weights resume from the saved bytes when the server supports range requests. Xet can save data in batches. AFM measures the average rate from bytes saved during this run and hides the ETA during pauses.
 - The WebUI shows Send when you type and cancels active streams on Stop. On mobile, tap Send or press Control+Enter. By default, Enter adds a newline.
 - Affected Qwen2.5 checkpoints can answer with browser tools enabled. Fixed-model servers report unsupported model changes instead of claiming success.
 

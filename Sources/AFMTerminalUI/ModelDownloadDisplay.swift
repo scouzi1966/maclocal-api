@@ -6,6 +6,8 @@ import AFMKit
 package struct ModelDownloadDisplay {
     private var completed: Int64 = 0
     private var total: Int64 = 0
+    private var baseline: (time: TimeInterval, bytes: Int64)?
+    private var hasXet = false
     private var samples: [(time: TimeInterval, bytes: Int64)] = []
     private var lastChange: TimeInterval?
     private var files: String?
@@ -33,6 +35,8 @@ package struct ModelDownloadDisplay {
         let bytes = max(0, total > 0 ? min(completed, total) : completed)
         if total != self.total || bytes < self.completed || samples.isEmpty {
             // The first sample may include gigabytes that were already cached.
+            baseline = (now, bytes)
+            hasXet = false
             samples = [(now, bytes)]
             lastChange = now
         } else if bytes > self.completed {
@@ -43,6 +47,7 @@ package struct ModelDownloadDisplay {
             }
             lastChange = now
         }
+        hasXet = hasXet || transports.contains("xet")
         self.completed = bytes
         self.total = total
         while samples.count > 2 && samples[1].time <= now - 5 { samples.removeFirst() }
@@ -77,11 +82,19 @@ package struct ModelDownloadDisplay {
             fields.append(Self.bytes(completed))
         }
         if !complete {
+            // Xet can buffer for tens of seconds and then flush a shard in
+            // a few writes. Average from the original offset, including waits,
+            // instead of extrapolating the speed of a local disk flush.
+            let first = hasXet ? baseline : samples.first
+            let end = hasXet ? now : (samples.last?.time ?? now)
             if let lastChange, now - lastChange >= 5 {
+                if transport == "xet" {
+                    fields.append("saves in batches")
+                }
                 fields.append("last write \(Self.duration(now - lastChange)) ago")
-            } else if let first = samples.first, let last = samples.last,
-                      last.time - first.time >= 0.5, last.bytes > first.bytes {
-                let rate = Double(last.bytes - first.bytes) / (last.time - first.time)
+            } else if let first, end - first.time >= 0.5, completed > first.bytes,
+                      !hasXet || completed - first.bytes >= min(total, 1_000_000) {
+                let rate = Double(completed - first.bytes) / (end - first.time)
                 fields.append("\(Self.bytes(Int64(rate)))/s")
                 if total > completed {
                     fields.append("ETA \(Self.duration(Double(total - completed) / rate))")
