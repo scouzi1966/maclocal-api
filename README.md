@@ -527,7 +527,6 @@ normal build needs no repository token. Add `--install` to install under
 - macOS 26 or newer for the complete feature set
 - Xcode 27 for development builds
 - Disk and unified memory appropriate for the model you choose
-- [Native music generation and radio](#continuous-jazz-radio-experimental) require a separate ACE Music V1 Flash model download of about **7.7 GB** for 4-bit (default) or **8.7 GB** for 8-bit.
 
 Small 0.6B–4B quantized models are the easiest way to confirm a setup. Large 30B-class models need substantially more unified memory.
 
