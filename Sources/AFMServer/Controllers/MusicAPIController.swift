@@ -4,6 +4,8 @@ import Foundation
 import Vapor
 
 struct MusicAPIController: RouteCollection {
+    private static let bodyLimit: ByteCount = "64kb"
+    private let requests = MusicRequestStore()
     let service: any MusicGenerating
 
     private struct Input: Content {
@@ -16,7 +18,7 @@ struct MusicAPIController: RouteCollection {
     }
 
     func boot(routes: RoutesBuilder) throws {
-        routes.on(.POST, "v1", "audio", "music", body: .collect(maxSize: "64kb")) { req async throws -> Response in
+        routes.on(.POST, "v1", "audio", "music", body: .collect(maxSize: Self.bodyLimit)) { req async throws -> Response in
             guard Server.isLoopbackWebAddress(req.remoteAddress?.ipAddress),
                   Server.isTrustedWebHost(req.headers.first(name: .host)),
                   req.headers.first(name: .origin) == nil else {
@@ -31,14 +33,26 @@ struct MusicAPIController: RouteCollection {
             guard ["wav", "flac", "mp3"].contains(format) else {
                 throw Abort(.badRequest, reason: "Unsupported music response format.")
             }
+            let render = MusicRequestStore.Render(
+                model: input.model ?? ACEMusic.modelID, prompt: input.prompt, lyrics: input.lyrics ?? "",
+                duration: input.duration ?? MusicBackend.defaultDuration, seed: input.seed, format: format)
             do {
-                let audio = try await service.generate(
-                    model: input.model ?? ACEMusic.modelID, prompt: input.prompt, lyrics: input.lyrics ?? "",
-                    duration: input.duration ?? 30, seed: input.seed, format: format)
+                let audio = try await requests.generate(render, keys: req.headers["Idempotency-Key"], using: service)
                 let response = Response(status: .ok, body: .init(data: audio))
                 response.headers.replaceOrAdd(name: .contentType, value: format == "mp3" ? "audio/mpeg" : "audio/\(format)")
                 response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
                 return response
+            } catch let error as MusicRequestStore.Failure {
+                switch error {
+                case .invalidKey:
+                    throw Abort(.badRequest, reason: "Expected a single valid Idempotency-Key.")
+                case .conflict:
+                    throw Abort(.conflict, reason: "Idempotency-Key already used with different music options.")
+                case .unavailable:
+                    throw Abort(.conflict, reason: "Cannot replay this render. Check the ACE Music library before retrying.")
+                case .busy:
+                    throw Abort(.tooManyRequests, reason: "Music request capacity reached. Retry later with the same key.")
+                }
             } catch let error as ACEMusic.Failure {
                 let status: HTTPResponseStatus
                 switch error {
