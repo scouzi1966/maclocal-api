@@ -5,6 +5,11 @@ import Foundation
 /// Shared by music, radio and the opt-in local HTTP endpoint. Only configuration
 /// supplied by the operator may select the model directory or service port.
 public enum MusicBackend {
+    public static let defaultServicePort: UInt16 = 23765
+    public static let defaultDuration: Double = 30
+    public static let defaultRadioTempo = 96
+    public static let defaultRadioBars = 24
+
     enum Selection: Equatable {
         case native(URL)
         case service(UInt16)
@@ -41,7 +46,7 @@ public enum MusicBackend {
             }
             return .native(URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true))
         }
-        guard let local = port ?? UInt16(servicePort ?? "23765"), local > 0 else {
+        guard let local = port ?? UInt16(servicePort ?? String(defaultServicePort)), local > 0 else {
             throw ConfigurationError.invalidPort
         }
         return .service(local)

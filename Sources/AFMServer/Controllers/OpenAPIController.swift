@@ -71,13 +71,18 @@ struct OpenAPIController: RouteCollection {
             "tags": ["audio"],
             "summary": "Generate a song on a loopback server using ACE Music V1 Flash",
             "description": "Requires a local non-browser client. Native mode supports WAV up to 180 seconds. Service mode also supports FLAC and MP3 up to 600 seconds.",
+            "parameters": [{
+              "name": "Idempotency-Key", "in": "header", "required": false,
+              "description": "Use the same key and music options to replay a render in this server process for up to ten minutes.",
+              "schema": { "type": "string", "pattern": "^[A-Za-z0-9._:-]+$", "maxLength": \#(MusicRequestStore.maximumKeyBytes) }
+            }],
             "requestBody": { "required": true, "content": { "application/json": { "schema": {
               "type": "object", "required": ["prompt"],
               "properties": {
                 "model": { "type": "string", "const": "ACE-Music/ACE-Music-V1-Flash" },
                 "prompt": { "type": "string", "minLength": 1 },
                 "lyrics": { "type": "string" },
-                "duration": { "type": "number", "minimum": 0.08, "maximum": 600, "default": 30 },
+                "duration": { "type": "number", "minimum": 0.08, "maximum": 600, "default": \#(MusicBackend.defaultDuration) },
                 "seed": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
                 "response_format": { "type": "string", "enum": ["wav", "flac", "mp3"], "default": "wav" }
               }
@@ -86,6 +91,7 @@ struct OpenAPIController: RouteCollection {
               "200": { "description": "Generated audio", "content": { "audio/wav": {}, "audio/flac": {}, "audio/mpeg": {} } },
               "400": { "description": "Invalid request or unsupported format" },
               "403": { "description": "Only local non-browser requests are allowed" },
+              "409": { "description": "Key reused for a different request, or the original render cannot be replayed" },
               "415": { "description": "Expected JSON" },
               "429": { "description": "Generation is busy" },
               "502": { "description": "Generation or export failed" },

@@ -46,10 +46,28 @@ final class ACEMusicTests: XCTestCase {
         return ACEMusic(port: try XCTUnwrap(UInt16(exactly: port)))
     }
 
-    private struct RouteRenderer: MusicGenerating {
+    private actor RouteRenderer: MusicGenerating {
+        private(set) var calls = 0
+        private let started: XCTestExpectation?
+        private var gate: CheckedContinuation<Void, Never>?
+
+        init(started: XCTestExpectation? = nil) { self.started = started }
+
+        func finish() {
+            gate?.resume()
+            gate = nil
+        }
+
         func generate(model: String, prompt: String, lyrics: String, duration: Double,
                       seed: UInt32?, format: String) async throws -> Data {
-            XCTAssertEqual(format, "wav", "Unsupported formats must be rejected before generation")
+            calls += 1
+            if let started, calls == 1 {
+                await withCheckedContinuation { continuation in
+                    gate = continuation
+                    started.fulfill()
+                }
+            }
+            if prompt == "timeout" { throw ACEMusic.Failure.timeout }
             if prompt == "busy" { throw ACEMusic.Failure.busy }
             guard model == ACEMusic.modelID, prompt == "Jazz", duration == 30, format == "wav" else {
                 throw ACEMusic.Failure.invalid
@@ -64,14 +82,16 @@ final class ACEMusicTests: XCTestCase {
     }
 
     func testMusicRouteDefaultsRestrictionsAndErrors() async throws {
-        try app.register(collection: MusicAPIController(service: RouteRenderer()))
+        let renderer = RouteRenderer()
+        try app.register(collection: MusicAPIController(service: renderer))
         try await app.server.start(address: .hostname("127.0.0.1", port: 0))
         let port = try XCTUnwrap(app.http.server.shared.localAddress?.port)
         let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/v1/audio/music"))
-        func post(_ payload: String, status: Int, browser: Bool = false) async throws -> Data {
+        func post(_ payload: String, status: Int, browser: Bool = false, key: String? = nil) async throws -> Data {
             var request = URLRequest(url: url)
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if let key { request.setValue(key, forHTTPHeaderField: "Idempotency-Key") }
             if browser { request.setValue("http://localhost", forHTTPHeaderField: "Origin") }
             request.httpBody = Data(payload.utf8)
             let (data, response) = try await URLSession.shared.data(for: request)
@@ -88,7 +108,116 @@ final class ACEMusicTests: XCTestCase {
         XCTAssertEqual(audio, Data("RIFF0000WAVE".utf8))
         _ = try await post(payload, status: 403, browser: true)
         _ = try await post(#"{"prompt":"Jazz","response_format":"aac"}"#, status: 400)
+        let accepted = await renderer.calls
+        XCTAssertEqual(accepted, 1, "Browser and unsupported AAC requests must not reach the renderer")
         _ = try await post(#"{"prompt":"busy"}"#, status: 429)
+
+        let first = try await post(payload, status: 200, key: "take-1")
+        let replay = try await post(#"{"duration":30,"response_format":"wav","prompt":"Jazz"}"#,
+                                    status: 200, key: "take-1")
+        XCTAssertEqual(replay, first)
+        _ = try await post(#"{"prompt":"Jazz","seed":5}"#, status: 409, key: "take-1")
+        _ = try await post(payload, status: 400, key: "duplicate,key")
+        _ = try await post(payload, status: 400, key: String(repeating: "a", count: MusicRequestStore.maximumKeyBytes + 1))
+        let calls = await renderer.calls
+        XCTAssertEqual(calls, 3, "Only one unkeyed success, one busy response and one keyed render")
+    }
+
+    private func render(_ prompt: String = "Jazz") -> MusicRequestStore.Render {
+        .init(model: ACEMusic.modelID, prompt: prompt, lyrics: "",
+              duration: MusicBackend.defaultDuration, seed: nil, format: "wav")
+    }
+
+    func testMusicKeySharesRenderAcrossCancellationAndRetries() async throws {
+        let started = expectation(description: "First render started")
+        let renderer = RouteRenderer(started: started)
+        let store = MusicRequestStore()
+        let request = render()
+        let first = Task { try await store.generate(request, keys: ["A"], using: renderer) }
+        let rendererTimeout: TimeInterval = 5
+        await fulfillment(of: [started], timeout: rendererTimeout)
+        first.cancel()
+        async let retry = store.generate(request, keys: ["A"], using: renderer)
+        do {
+            _ = try await store.generate(render("other"), keys: ["A"], using: renderer)
+            XCTFail("The same key cannot be reused for another request while active")
+        } catch MusicRequestStore.Failure.conflict {
+            // Expected while the first request is still rendering.
+        } catch {
+            await renderer.finish()
+            throw error
+        }
+        await renderer.finish()
+        let output = try await retry
+        let original = try await first.value
+        XCTAssertEqual(output, original)
+        let count = await renderer.calls
+        XCTAssertEqual(count, 1)
+    }
+
+    func testMusicKeysPreventDuplicateTakesAfterTimeoutOrAudioEviction() async throws {
+        let renderer = RouteRenderer()
+        let store = MusicRequestStore(byteLimit: 0)
+        do {
+            _ = try await store.generate(render("timeout"), keys: ["A"], using: renderer)
+            XCTFail("Expected the original timeout")
+        } catch ACEMusic.Failure.timeout {}
+        _ = try await store.generate(render(), keys: ["B"], using: renderer)
+        for (key, prompt) in [("A", "timeout"), ("B", "Jazz")] {
+            do {
+                _ = try await store.generate(render(prompt), keys: [key], using: renderer)
+                XCTFail("A retry with unavailable audio must not start another render")
+            } catch MusicRequestStore.Failure.unavailable {}
+        }
+        let count = await renderer.calls
+        XCTAssertEqual(count, 2)
+    }
+
+    func testMusicKeyAllowsRetryAfterBusyAndRejectsDuplicateHeaders() async throws {
+        let renderer = RouteRenderer()
+        let store = MusicRequestStore()
+        do {
+            _ = try await store.generate(render(), keys: ["A", "B"], using: renderer)
+            XCTFail("A duplicate header must be rejected")
+        } catch MusicRequestStore.Failure.invalidKey {}
+        let retries = 2
+        for _ in 0..<retries {
+            do {
+                _ = try await store.generate(render("busy"), keys: ["A"], using: renderer)
+                XCTFail("Expected busy response without consuming the key")
+            } catch ACEMusic.Failure.busy {}
+        }
+        let count = await renderer.calls
+        XCTAssertEqual(count, retries)
+    }
+
+    func testRadioCancellationStopsOnlyItsOwnSession() async throws {
+        let id = "1234567890abcdef1234567890abcdef"
+        let reply = #"{"id":"\#(id)","status":"running","options":{"score":"ABC","seed":7}}"#
+        let polling = expectation(description: "Radio is polling its verified session")
+        let stopped = expectation(description: "Radio requested its own session stop")
+        app.get("api", "sessions", .constant(id)) { _ in
+            polling.fulfill()
+            return reply
+        }
+        app.post("api", "sessions", .constant(id), "stop") { _ in
+            stopped.fulfill()
+            return "{}"
+        }
+        app.post("api", "library") { _ in
+            XCTFail("Cancellation must leave the partial take recoverable")
+            return "{}"
+        }
+        let service = try await start(reply: reply)
+        let render = Task { try await service.radioSection(prompt: "Jazz", score: "ABC", duration: 10, seed: 7) }
+        let timeout: TimeInterval = 8
+        await fulfillment(of: [polling], timeout: timeout)
+        render.cancel()
+        do {
+            _ = try await render.value
+            XCTFail("Expected cancellation")
+        } catch is CancellationError {}
+        await fulfillment(of: [stopped], timeout: timeout)
     }
 
     func testOpenAPIExposesMusicOnlyWhenEnabled() throws {
@@ -98,6 +227,12 @@ final class ACEMusicTests: XCTestCase {
             let paths = try XCTUnwrap(root["paths"] as? [String: Any])
             let music = paths["/v1/audio/music"] as? [String: Any]
             XCTAssertEqual(music?["post"] != nil, enabled)
+            if enabled {
+                let operation = try XCTUnwrap(music?["post"] as? [String: Any])
+                let parameters = try XCTUnwrap(operation["parameters"] as? [[String: Any]])
+                XCTAssertEqual(parameters.first?["name"] as? String, "Idempotency-Key")
+                XCTAssertNotNil((operation["responses"] as? [String: Any])?["409"])
+            }
         }
     }
 

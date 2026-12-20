@@ -348,11 +348,26 @@ From another terminal, send a JSON request.
 
 ~~~sh
 curl --fail http://127.0.0.1:9999/v1/audio/music -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: piano-take-001' \
   -d '{"model":"ACE-Music/ACE-Music-V1-Flash","prompt":"Gentle piano","lyrics":"","duration":15,"seed":42,"response_format":"wav"}' \
   -o piano.wav
 ~~~
 
 Only `prompt` is required. The duration defaults to 30 seconds. Service mode supports 0.08 to 600 seconds. The default output is WAV. Allow time for generation. In service mode, if a client disconnects or polling times out, check the ACE Music library before retrying because the song may still be running.
+
+Send a unique `Idempotency-Key` for each new take. Use up to 128 ASCII letters,
+digits, dots, underscores, colons or hyphens. If a connection drops or saving the
+response fails, retry with the same key and options. AFM shares the active render
+and can replay its audio in memory for ten minutes. This applies only to the
+running server process. Requests without a key always request a new render.
+
+A changed request, an uncertain outcome or evicted audio returns HTTP 409.
+Check the service library before starting another take. The server retains up
+to 64 keys and 256 MiB of audio. HTTP 429 means to retry later with the same
+key. The CLI does not share this cache.
+
+For an offline native generation check with installed weights, run
+`python3 Scripts/test-ace-music.py --models /path/to/ACE-Music-V1-Flash`.
 
 ## Apple-native tools
 
