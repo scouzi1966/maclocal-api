@@ -212,7 +212,8 @@ for line in declared_paths:
         fail(f"declared submodule is not pinned by a gitlink: {path}")
 PY
 
-if grep -ERn \
+# The nested TUI package has its own SwiftPM dependency checkouts.
+if grep -ERn --exclude-dir=.build \
   '@testable import (AFMKitCore|AFMKitMLX|AFMKitDwarfStar|AFMOpenAICompat|AFMKitApple|AFMKitEmbeddings|AFMKitSpeech|AFMKitSpeechSynthesis|AFMKitVision|AFMKitServices|AFMKitMusic|AFMKitMusicMLX|AFMEvalKit)' \
   Tests --include='*.swift' >/dev/null; then
   fail "consumer tests reach into AFMKit provider internals"
