@@ -300,6 +300,25 @@ def expand_template_runs(config: dict, models: list[str]) -> dict:
     return expanded_config
 
 
+def select_prompt_runs(config: dict, models: list[str], *, default_model: str = "") -> dict:
+    """Resolve unnamed templates and apply global prompts to extra selected models."""
+    runs = config["runs"]
+    if not models and (not runs or any(not run["model"] for run in runs)):
+        if not default_model:
+            raise ValueError("choose --model, --models or --nightly for unnamed prompts")
+        models = [default_model]
+
+    selected = expand_template_runs(config, models)
+    if selected["all"]:
+        explicit = {run["model"] for run in selected["runs"]}
+        for model in models:
+            if model not in explicit:
+                selected["runs"].append({"model": model})
+    if not selected["runs"]:
+        raise ValueError("no prompts to run")
+    return selected
+
+
 def parse_ai_intent_specs(filepath: str | Path) -> dict[str, dict[str, list[str]]]:
     """Map model + label to the AI intent immediately preceding its section.
 

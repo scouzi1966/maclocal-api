@@ -13,6 +13,7 @@ from pathlib import Path
 from statistics import mean
 
 DEFAULT_TOLERANCE_PERCENT = 3.0
+NIGHTLY_TOLERANCE_PERCENT = 10.0
 METRICS = ("prompt_tps_e2e", "generation_tps")
 HASH_CHUNK_BYTES = 1024 * 1024
 
@@ -159,11 +160,12 @@ def compare(baseline, candidate, tolerance):
         for metric in METRICS:
             before = [r[metric] for r in old if r["context_size"] == context]
             after = [r[metric] for r in new if r["context_size"] == context]
-            delta = 100 * (mean(after) / mean(before) - 1)
-            cells.append(dict(context=context, metric=metric, baseline_mean=mean(before),
-                              candidate_mean=mean(after), delta_percent=delta,
+            baseline_mean, candidate_mean = mean(before), mean(after)
+            delta = 100 * (candidate_mean / baseline_mean - 1)
+            cells.append(dict(context=context, metric=metric, baseline_mean=baseline_mean,
+                              candidate_mean=candidate_mean, delta_percent=delta,
                               baseline_peak=max(before), candidate_peak=max(after),
-                              passed=delta >= -tolerance))
+                              passed=candidate_mean >= baseline_mean * (1 - tolerance / 100)))
     exact = all(a["generated_text"] == b["generated_text"] for a, b in zip(old, new))
     performance = all(cell["passed"] for cell in cells)
     return dict(passed=performance and exact, performance_passed=performance,
@@ -180,7 +182,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
-    parser.add_argument("--tolerance-percent", type=float, default=DEFAULT_TOLERANCE_PERCENT)
+    policy = parser.add_mutually_exclusive_group()
+    policy.add_argument("--nightly", dest="tolerance_percent", action="store_const",
+                        const=NIGHTLY_TOLERANCE_PERCENT, help="Allow up to 10%% loss per nightly metric")
+    policy.add_argument("--tolerance-percent", type=float, help="Override the default 3%% limit")
+    parser.set_defaults(tolerance_percent=DEFAULT_TOLERANCE_PERCENT)
     args = parser.parse_args()
     try:
         result = compare(args.baseline, args.candidate, args.tolerance_percent)

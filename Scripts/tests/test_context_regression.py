@@ -29,6 +29,28 @@ class ContextRegressionTests(unittest.TestCase):
         with patch.object(gate, "load_run", side_effect=[old, new]):
             return gate.compare(Path("old"), Path("new"), 3)
 
+    def test_nightly_tolerance_is_explicit_and_keeps_output_gate(self):
+        for flags, limit in [([], 3), (["--nightly"], 10), (["--tolerance-percent", "1"], 1)]:
+            for loss, changed in [(limit, False), (limit + 1, False), (0, True)]:
+                with self.subTest(flags=flags, loss=loss, changed=changed):
+                    candidate = self.fixture(100 - loss)
+                    if changed:
+                        candidate[1][0]["generated_text"] = "different"
+                    with patch.object(gate, "load_run", side_effect=[self.fixture(), candidate]), \
+                         patch("sys.argv", ["check-context-regression.py", *flags, "old", "new"]), \
+                         patch("builtins.print") as output:
+                        status = gate.main()
+                    result = json.loads(output.call_args.args[0])
+                    self.assertEqual(result["tolerance_percent"], limit)
+                    self.assertEqual(result["performance_passed"], loss <= limit)
+                    self.assertEqual(status, int(changed or loss > limit))
+
+    def test_rejects_conflicting_tolerance_policies(self):
+        argv = ["gate", "old", "new", "--nightly", "--tolerance-percent", "50"]
+        with patch("sys.argv", argv), patch("sys.stderr"), self.assertRaises(SystemExit) as error:
+            gate.main()
+        self.assertEqual(error.exception.code, 2)
+
     def test_equal_passes(self):
         result = self.check(self.fixture(), self.fixture())
         self.assertTrue(result["passed"])
