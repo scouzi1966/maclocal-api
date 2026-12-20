@@ -1,6 +1,6 @@
 import Foundation
 import AFMKit
-import AFMKitMLX
+@_spi(AFMServer) import AFMKitMLX
 import os
 
 protocol AFMGenerationAdmitterProviding: Sendable {
@@ -359,7 +359,12 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
                 chatTemplateKwargs: chatTemplateKwargs
             )
         )
-        let response = try await afmModel(for: model).respond(to: request)
+        let response: AFMModelResponse
+        if let museModel {
+            response = try await museModel.respond(to: request, preservingMuseChannels: true)
+        } else {
+            response = try await afmModel(for: model).respond(to: request)
+        }
         let metadata = response.metadata
         let promptTime = metadata.double("promptTime") ?? 0
         let generateTime = metadata.double("generateTime") ?? 0
@@ -476,7 +481,11 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
                     chatTemplateKwargs: chatTemplateKwargs
                 )
             )
-            eventStream = afmModel(for: model).streamResponse(to: request)
+            if let museModel {
+                eventStream = museModel.streamResponse(to: request, preservingMuseChannels: true)
+            } else {
+                eventStream = afmModel(for: model).streamResponse(to: request)
+            }
         } catch {
             guard genericAdmission != nil else { throw error }
             eventStream = AsyncThrowingStream { continuation in
@@ -586,6 +595,13 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
         )
     }
 
+    // Only this server-side adapter may opt into raw Muse recipient frames.
+    // A request's metadata cannot disable the provider's channel separation.
+    private var museModel: AFMMLXModel? {
+        guard fixedServingConfiguration.responseChannelFormat == .muse else { return nil }
+        return mlxServing as? AFMMLXModel
+    }
+
     private func afmModel(for model: String) -> AnyAFMModel {
         fixedModel
     }
@@ -664,11 +680,6 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
         chatTemplateKwargs: [String: AnyCodable]?
     ) -> GenerationConfig {
         var metadata = [String: AFMJSONValue]()
-        if fixedServingConfiguration.responseChannelFormat == .muse {
-            // Both streaming and collected HTTP responses pass through the
-            // controller's recipient parser. Keep the model's channel markers.
-            metadata["preserveMuseChannels"] = .bool(true)
-        }
         switch toolChoice {
         case .mode(let mode) where mode == "required":
             metadata["toolCallingMode"] = .string("required")

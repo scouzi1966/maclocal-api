@@ -29,6 +29,24 @@ struct MuseResponseChannelParsingTests {
         #expect(reasoning == parsed.reasoning)
     }
 
+    @Test("Muse streams short answers immediately and only buffers possible end markers")
+    func museStreamingEmitsFirstVisibleToken() {
+        var state = State()
+        var buffer = "to=user<|message|>Yes"
+        let first = Controller.extractMuseResponseChannels(buffer: &buffer, state: &state)
+        #expect(first.content == "Yes")
+        #expect(buffer.isEmpty)
+        buffer += " < 4<|eo"
+        let second = Controller.extractMuseResponseChannels(buffer: &buffer, state: &state)
+        #expect(second.content == " < 4")
+        #expect(buffer == "<|eo")
+        buffer += "t|>to=user<|message|>ignored"
+        let last = Controller.extractMuseResponseChannels(buffer: &buffer, state: &state)
+        #expect(last.content == nil)
+        #expect(state.stopReached)
+        #expect(buffer.isEmpty)
+    }
+
     @Test("Muse response-template channels route reasoning and visible content")
     func museChannelsRouteReasoningAndContent() {
         let raw = "to=self<|message|>Need a concise answer.<|eom|>to=user<|message|>The sky is blue because of Rayleigh scattering.<|return|>"

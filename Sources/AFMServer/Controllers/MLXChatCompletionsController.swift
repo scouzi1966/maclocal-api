@@ -2234,7 +2234,8 @@ struct MLXChatCompletionsController: RouteCollection {
 
             case .reasoning, .content, .commentary, .discard:
                 // Glimmer 1.5 ends turns with eot. eom only changes recipients.
-                let marker = ["<|eom|>", "<|eot|>", "<|return|>"]
+                let boundaries = ["<|eom|>", "<|eot|>", "<|return|>"]
+                let marker = boundaries
                     .compactMap { buffer.range(of: $0) }
                     .min { $0.lowerBound < $1.lowerBound }
                 if let marker {
@@ -2253,8 +2254,10 @@ struct MLXChatCompletionsController: RouteCollection {
                     } else {
                         state.channel = .none
                     }
-                } else if buffer.count > Self.museMaxControlLen {
-                    let safeEnd = buffer.index(buffer.endIndex, offsetBy: -Self.museMaxControlLen)
+                } else {
+                    // Emit even a short first token immediately unless it could start a control.
+                    let holdback = boundaries.map { partialBoundaryHoldback(buffer, $0) }.max() ?? 0
+                    let safeEnd = buffer.index(buffer.endIndex, offsetBy: -holdback)
                     let text = String(buffer[buffer.startIndex..<safeEnd])
                     switch state.channel {
                     case .reasoning: reasoning += text
@@ -2263,11 +2266,10 @@ struct MLXChatCompletionsController: RouteCollection {
                     }
                     buffer = String(buffer[safeEnd...])
                     break parseLoop
-                } else {
-                    break parseLoop
                 }
             }
         }
+        if state.stopReached { buffer = "" }
 
         return (
             reasoning: reasoning.isEmpty ? nil : reasoning,
