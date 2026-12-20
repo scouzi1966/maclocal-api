@@ -29,9 +29,12 @@
 
 ## What's new
 
-### [AFM v0.9.19](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.19)
+### [AFM v0.9.20](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.20)
 
-[![AFM v0.9.19 release highlights, installation instructions, new capabilities, and recently released models](assets/afm-0.9.19-release-infographic.png)](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.19)
+- Run Muse Glimmer 1.5 with four reasoning levels, image input, streaming and tool calls.
+- Run Qwen4 35B on Apple Silicon with optimized prompt processing and decoding.
+- Generate music with ACE Music V1 Flash and use `afm radio` for continuous playback.
+- Get fixes for reasoning in tool calls, legacy completions, speech synthesis and interrupted DwarfStar model downloads with [AFMKit 0.1.21](https://github.com/scouzi1966/AFMKit/releases/tag/v0.1.21).
 
 AFM turns an Apple Silicon Mac into a private, OpenAI-compatible AI server. Run Hugging Face MLX models or Apple’s on-device Foundation Model, then connect the clients and SDKs you already use.
 
@@ -47,45 +50,43 @@ AFM turns an Apple Silicon Mac into a private, OpenAI-compatible AI server. Run 
 ## Install
 
 > [!NOTE]
-> **Stable v0.9.19 is the recommended release.** It expands model support,
-> OpenAI Responses and Anthropic Messages compatibility, image endpoints,
-> native checkpoint conversion, and runtime reliability. Install `afm-next`
-> only to preview changes made after v0.9.19.
->
-> Use this stable release unless a newer nightly explicitly lists a
-> post-v0.9.19 change you need.
+> **Stable v0.9.20 is the recommended release.** Use `afm-next` only to
+> try a change that a later nightly adds. Check the release dates before switching.
 
-|  | Stable (v0.9.19) | Nightly (afm-next) |
+|  | Stable (v0.9.20) | Nightly (afm-next) |
 |---|---|---|
 | **Homebrew** | `brew install scouzi1966/afm/afm` | `brew install scouzi1966/afm/afm-next` |
 | **pip** | `pip install macafm` | `pip install --extra-index-url https://maclocal-ai.pages.dev/afm/wheels/simple/ macafm-next` |
-| **Release notes** | [v0.9.19](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.19) | [Latest nightly](https://github.com/scouzi1966/maclocal-api/releases) |
+| **Release notes** | [v0.9.20](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.20) | [Latest nightly](https://github.com/scouzi1966/maclocal-api/releases) |
 
 ### Install a previous version
 
 Older stable releases are kept as pinned formulae in the Homebrew tap and as version-pinned wheels on PyPI. This is useful for reproducing an issue against a specific build or rolling back without waiting for a new release.
 
-**Homebrew (pinned stable formulae):** `afm@<version>` — available for `0.9.0`, `0.9.1`, and `0.9.3`–`0.9.10`.
+**Homebrew** keeps older stable builds in versioned formulae such as `afm@0.9.19`.
+Run the binary by its full path to keep your current `afm` command unchanged.
 
 ```bash
-brew install scouzi1966/afm/afm@0.9.10
-brew uninstall afm
-brew link afm@0.9.10
-afm --version
+brew install scouzi1966/afm/afm@0.9.19
+"$(brew --prefix scouzi1966/afm/afm@0.9.19)/bin/afm" --version
 ```
 
-**Homebrew (pinned nightly formulae):** `afm-next@<full-version>` — for example, `afm-next@0.9.15-next.20260808.e70cc52`. See the [Homebrew tap](https://github.com/scouzi1966/homebrew-afm) for available pinned nightlies.
+The [Homebrew tap](https://github.com/scouzi1966/homebrew-afm) also lists pinned nightlies.
+The October 25 formula conflicts with `afm`, `afm-next` and `afm-staging`. Use the Python
+example below to keep your current Homebrew installation.
+
+**Python** packages for stable and nightly builds both install the `afm` command.
+Use a separate virtual environment for each. To install the previous stable version, run
 
 ```bash
-brew install scouzi1966/afm/afm-next@0.9.15-next.20260808.e70cc52
+python -m pip install macafm==0.9.19
 ```
 
-**pip (version-pinned wheels):** install any published release by version.
+To reproduce the October 25 nightly, run this in a different environment.
 
 ```bash
-pip install macafm==0.9.10
-pip install --extra-index-url https://maclocal-ai.pages.dev/afm/wheels/simple/ \
-  macafm-next==0.9.15.dev20260808
+python -m pip install --extra-index-url https://maclocal-ai.pages.dev/afm/wheels/simple/ \
+  macafm-next==0.9.20.dev20261025+54a1548
 ```
 
 ## Start in two minutes
