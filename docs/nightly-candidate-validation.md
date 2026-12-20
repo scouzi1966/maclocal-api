@@ -15,12 +15,32 @@ with the explicitly requested `--smart 1:codex-glm` judge, all Promptfoo profile
 and batch correctness/cache checks. Run GPU stages sequentially. Keep reports
 outside the repository under `/Volumes/edata/afm-release-artifacts/`.
 
-The external suites are first-class additional tests:
+Use `--nightly` for the Qwen4 default in the model harness. Pin and
+record the exact checkpoint snapshot. Named prompt sections, `--model`
+and `--models` still select their own models. Omitting `--nightly` keeps the
+usual multi-model matrix for a run without arguments.
+
+```bash
+AFM_BIN=/path/to/candidate/afm Scripts/mlx-model-test.sh --nightly \
+  --prompts Scripts/test-llm-comprehensive.txt --smart 1:codex-glm
+```
+
+Compare paired raw Context reports for the same checkpoint, prompts,
+sampling settings, concurrency and warmup sequence. The nightly gate permits
+up to 10% loss in the mean of each metric at each context size. The ordinary
+gate keeps its 3% limit. Both require identical outputs. Review any differences
+separately and repeat the comparison with the final packaged binary.
+
+```bash
+python3 Scripts/check-context-regression.py --nightly BASELINE_CASE CANDIDATE_CASE
+```
+
+Run the external suites with the same model snapshot.
 
 ```bash
 python3 Scripts/test-external-benchmarks.py \
   --binary /path/to/candidate/afm \
-  --model /path/to/Qwen3.8-Flash-Next-AFM-MLX-4bit \
+  --model /path/to/Qwen4-35B-A3B-4bit \
   --llmprobe /path/to/llmprobe/bin/dist/llmprobe.mjs \
   --context-harness /path/to/llm_context_benchmarks \
   --context-python /path/to/context-venv/bin/python \

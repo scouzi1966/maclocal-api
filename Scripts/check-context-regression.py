@@ -9,10 +9,14 @@ import hashlib
 import json
 import math
 import re
+from decimal import Decimal
 from pathlib import Path
 from statistics import mean
 
 DEFAULT_TOLERANCE_PERCENT = 3.0
+NIGHTLY_TOLERANCE_PERCENT = 10.0
+FULL_PERCENT = 100
+FULL_FRACTION = 1
 METRICS = ("prompt_tps_e2e", "generation_tps")
 HASH_CHUNK_BYTES = 1024 * 1024
 
@@ -110,7 +114,7 @@ def load_run(directory):
 
 
 def compare(baseline, candidate, tolerance):
-    if not math.isfinite(tolerance) or not 0 <= tolerance <= 100:
+    if not math.isfinite(tolerance) or not 0 <= tolerance <= FULL_PERCENT:
         raise ValueError("Invalid tolerance")
     old_meta, old, old_text = load_run(baseline)
     new_meta, new, new_text = load_run(candidate)
@@ -154,16 +158,20 @@ def compare(baseline, candidate, tolerance):
                 for r, t in zip(rows, texts)]
     if workload(old, old_text) != workload(new, new_text):
         raise ValueError("Prompts, tokens, trial order or context grid differ")
+    # Use the recorded decimal rates for inclusive limits (e.g. 13 to 11.7 is exactly 10%).
+    min_fraction = FULL_FRACTION - Decimal(str(tolerance)) / FULL_PERCENT
     cells = []
     for context in dict.fromkeys(row["context_size"] for row in old):
         for metric in METRICS:
             before = [r[metric] for r in old if r["context_size"] == context]
             after = [r[metric] for r in new if r["context_size"] == context]
-            delta = 100 * (mean(after) / mean(before) - 1)
-            cells.append(dict(context=context, metric=metric, baseline_mean=mean(before),
-                              candidate_mean=mean(after), delta_percent=delta,
+            baseline_mean = mean(Decimal(str(rate)) for rate in before)
+            candidate_mean = mean(Decimal(str(rate)) for rate in after)
+            delta = FULL_PERCENT * (candidate_mean / baseline_mean - FULL_FRACTION)
+            cells.append(dict(context=context, metric=metric, baseline_mean=float(baseline_mean),
+                              candidate_mean=float(candidate_mean), delta_percent=float(delta),
                               baseline_peak=max(before), candidate_peak=max(after),
-                              passed=delta >= -tolerance))
+                              passed=candidate_mean >= baseline_mean * min_fraction))
     exact = all(a["generated_text"] == b["generated_text"] for a, b in zip(old, new))
     performance = all(cell["passed"] for cell in cells)
     return dict(passed=performance and exact, performance_passed=performance,
@@ -180,7 +188,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("baseline", type=Path)
     parser.add_argument("candidate", type=Path)
-    parser.add_argument("--tolerance-percent", type=float, default=DEFAULT_TOLERANCE_PERCENT)
+    policy = parser.add_mutually_exclusive_group()
+    policy.add_argument("--nightly", dest="tolerance_percent", action="store_const",
+                        const=NIGHTLY_TOLERANCE_PERCENT, help="Allow up to 10%% loss per nightly metric")
+    policy.add_argument("--tolerance-percent", type=float, help="Override the default 3%% limit")
+    parser.set_defaults(tolerance_percent=DEFAULT_TOLERANCE_PERCENT)
     args = parser.parse_args()
     try:
         result = compare(args.baseline, args.candidate, args.tolerance_percent)
