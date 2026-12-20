@@ -248,7 +248,9 @@ struct BatchCompletionsController: RouteCollection {
                 var harmonyBuffer = ""
                 var harmonyState = MLXChatCompletionsController.HarmonyState()
                 var museBuffer = ""
-                var museState = MLXChatCompletionsController.MuseResponseChannelState()
+                var museState = MLXChatCompletionsController.MuseResponseChannelState(
+                    structuredOutput: deferStructuredOutputContent
+                )
 
                 for try await chunk in streamResult.stream {
                     tokenCount += 1
@@ -446,7 +448,7 @@ struct BatchCompletionsController: RouteCollection {
                        let jsonStr = String(data: jsonData, encoding: .utf8) {
                         continuation.yield("data: \(jsonStr)\n\n")
                     }
-                    if museState.stopReached { break }
+                    if museState.stopReached || (responseChannelFormat == .muse && chunk.completionTokens != nil) { break }
                 }
             } else {
                 // Non-streaming: use StreamCollector for full post-processing
@@ -456,7 +458,8 @@ struct BatchCompletionsController: RouteCollection {
                     thinkStartTag: thinkStart,
                     thinkEndTag: thinkEnd,
                     maxTokens: effectiveMaxTokens,
-                    responseChannelFormat: responseChannelFormat
+                    responseChannelFormat: responseChannelFormat,
+                    structuredOutput: OpenAIResponseFormatPolicy.requiresStructuredOutputSanitization(effectiveResponseFormat)
                 )
 
                 let choiceLogprobs = MLXChatCompletionsController.buildChoiceLogprobs(collected.logprobs)

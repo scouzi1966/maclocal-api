@@ -359,9 +359,12 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
                 chatTemplateKwargs: chatTemplateKwargs
             )
         )
+        let typedMuseTools = MuseToolFrames.isNeeded(
+            channels: responseChannelFormat, hasTools: tools?.isEmpty == false,
+            responseFormat: effectiveResponseFormat(requestFormat: responseFormat))
         let response: AFMModelResponse
         if let museModel {
-            response = try await museModel.respond(to: request, preservingMuseChannels: true)
+            response = try await museModel.respond(to: request, preservingMuseChannels: !typedMuseTools)
         } else {
             response = try await afmModel(for: model).respond(to: request)
         }
@@ -372,7 +375,7 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
         let responseModelID = metadata.string("modelID") ?? normalizeModel(model)
         return (
             modelID: responseModelID,
-            content: rawContent(
+            content: typedMuseTools ? MuseToolFrames.render(response) : rawContent(
                 text: response.text,
                 reasoning: response.reasoning,
                 startTag: thinkStartTag,
@@ -458,6 +461,10 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
         preserveStructuralTags: Bool,
         requestId: String?
     ) async throws -> AFMChatStreamingResult {
+        let typedMuseTools = MuseToolFrames.isNeeded(
+            channels: responseChannelFormat, hasTools: tools?.isEmpty == false,
+            responseFormat: effectiveResponseFormat(requestFormat: responseFormat),
+            preserveStructuralTags: preserveStructuralTags)
         let eventStream: AsyncThrowingStream<AFMGenerationEvent, Error>
         do {
             let request = try AFMRequest(
@@ -482,7 +489,7 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
                 )
             )
             if let museModel {
-                eventStream = museModel.streamResponse(to: request, preservingMuseChannels: true)
+                eventStream = museModel.streamResponse(to: request, preservingMuseChannels: !typedMuseTools)
             } else {
                 eventStream = afmModel(for: model).streamResponse(to: request)
             }
@@ -499,9 +506,8 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
         let stream = AsyncThrowingStream<AFMServerStreamChunk, Error> { continuation in
             let task = Task {
                 defer { self.genericAdmission?.release() }
-                var promptTokens = 0
-                var completionTokens = 0
-                var cachedTokens = 0
+                var usage: AFMUsage?
+                var museFrames = MuseToolFrames()
                 var promptTime: Double = 0
                 var generateTime: Double = 0
                 var stoppedBySequence = false
@@ -509,15 +515,23 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
                 var toolIndices = [String: Int]()
 
                 do {
-                    for try await event in eventStream {
+                    events: for try await event in eventStream {
                         switch event {
                         case .responseText(_, let text, _):
+                            if typedMuseTools {
+                                continuation.yield(AFMServerStreamChunk(text: museFrames.append(text, to: .user)))
+                                continue
+                            }
                             if insideReasoning {
                                 continuation.yield(AFMServerStreamChunk(text: endTag ?? ""))
                                 insideReasoning = false
                             }
                             continuation.yield(AFMServerStreamChunk(text: text))
                         case .reasoningText(_, let text, _):
+                            if typedMuseTools {
+                                continuation.yield(AFMServerStreamChunk(text: museFrames.append(text, to: .reasoning)))
+                                continue
+                            }
                             if !insideReasoning {
                                 continuation.yield(AFMServerStreamChunk(text: startTag ?? ""))
                                 insideReasoning = true
@@ -539,42 +553,41 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
                                 index: index,
                                 continuation: continuation
                             )
-                        case .usage(let usage):
-                            promptTokens = usage.inputTokens
-                            completionTokens = usage.outputTokens
-                            cachedTokens = usage.cachedInputTokens
-                            continuation.yield(
-                                AFMServerStreamChunk(
-                                    text: "",
-                                    promptTokens: promptTokens,
-                                    completionTokens: completionTokens,
-                                    cachedTokens: cachedTokens
-                                )
-                            )
+                        case .usage(let snapshot):
+                            // completionTokens marks the terminal HTTP chunk. Provider
+                            // usage may precede late tool events and timing metadata.
+                            usage = snapshot
                         case .metadata(let metadata):
                             promptTime = metadata.double("promptTime") ?? promptTime
                             generateTime = metadata.double("generateTime") ?? generateTime
                             stoppedBySequence =
                                 metadata.bool("stoppedBySequence") ?? stoppedBySequence
                         case .completed:
-                            if insideReasoning {
-                                continuation.yield(AFMServerStreamChunk(text: endTag ?? ""))
-                                insideReasoning = false
-                            }
-                            continuation.yield(
-                                AFMServerStreamChunk(
-                                    text: "",
-                                    promptTokens: promptTokens,
-                                    completionTokens: completionTokens,
-                                    cachedTokens: cachedTokens,
-                                    promptTime: promptTime,
-                                    generateTime: generateTime,
-                                    stoppedBySequence: stoppedBySequence
-                                )
-                            )
+                            usage = usage ?? AFMUsage()
+                            break events
                         case .custom:
                             break
                         }
+                    }
+                    if insideReasoning, let endTag {
+                        continuation.yield(AFMServerStreamChunk(text: endTag))
+                    }
+                    if let end = museFrames.finish() {
+                        continuation.yield(AFMServerStreamChunk(text: end))
+                    }
+                    // Some providers end the stream after usage without .completed.
+                    if let usage {
+                        continuation.yield(
+                            AFMServerStreamChunk(
+                                text: "",
+                                promptTokens: usage.inputTokens,
+                                completionTokens: usage.outputTokens,
+                                cachedTokens: usage.cachedInputTokens,
+                                promptTime: promptTime,
+                                generateTime: generateTime,
+                                stoppedBySequence: stoppedBySequence
+                            )
+                        )
                     }
                     continuation.finish()
                 } catch {
@@ -593,6 +606,48 @@ final class AFMKitMLXChatServingAdapter: AFMChatServing, AFMGenerationAdmitterPr
             thinkStartTag: startTag,
             thinkEndTag: endTag
         )
+    }
+
+    // AFMKit recovers raw tool recipients only on its typed path. Let it
+    // deduplicate native and recovered calls, then reframe only text for the
+    // existing channel-aware HTTP controllers. Raw and JSON clients retain
+    // their original input so marker-shaped data survives unchanged.
+    struct MuseToolFrames {
+        enum Recipient: String {
+            case reasoning = "self"
+            case user
+        }
+
+        private var current: Recipient?
+
+        static func isNeeded(
+            channels: AFMResponseChannelFormat, hasTools: Bool,
+            responseFormat: ResponseFormat?, preserveStructuralTags: Bool = false
+        ) -> Bool {
+            channels == .muse && hasTools && !preserveStructuralTags
+                && !OpenAIResponseFormatPolicy.requiresStructuredOutputSanitization(responseFormat)
+        }
+
+        mutating func append(_ text: String, to recipient: Recipient) -> String {
+            guard !text.isEmpty, current != recipient else { return text }
+            let boundary = current == nil ? "" : "<|eom|>"
+            current = recipient
+            return "\(boundary)to=\(recipient.rawValue)<|message|>\(text)"
+        }
+
+        mutating func finish() -> String? {
+            guard current != nil else { return nil }
+            current = nil
+            return "<|eom|>"
+        }
+
+        static func render(_ response: AFMModelResponse) -> String {
+            var frames = Self()
+            var result = frames.append(response.reasoning ?? "", to: .reasoning)
+            result += frames.append(response.text, to: .user)
+            result += frames.finish() ?? ""
+            return result
+        }
     }
 
     // Only this server-side adapter may opt into raw Muse recipient frames.

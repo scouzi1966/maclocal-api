@@ -47,6 +47,32 @@ struct MuseResponseChannelParsingTests {
         #expect(buffer.isEmpty)
     }
 
+    @Test("Constrained replies separate Muse reasoning and preserve controls inside JSON strings")
+    func structuredMuseReplies() {
+        let json = #"{"text":"quoted \" <|eot|> to=self<|message|> and <|return|>"}"#
+        let framed = "to=self<|message|>hidden<|eom|><|start|>assistant to=user<|message|>" + json + "<|eot|>"
+        for text in [json, framed, "to=self<|message|>hidden"] {
+            let result = Controller.finalizeAssistantTurn(
+                content: text, toolCalls: nil, toolChoice: nil, extractThinking: false,
+                thinkStartTag: "<think>", thinkEndTag: "</think>", stoppedBySequence: false,
+                completionTokens: 21, maxTokens: 200, sanitizeContent: { $0 },
+                extractLeadingStructuredThinking: true, responseChannelFormat: .muse)
+            #expect(result.content == (text.contains(json) ? json : ""))
+            #expect(result.reasoningContent == (text == json ? nil : "hidden"))
+
+            var state = State(structuredOutput: true)
+            var buffer = ""
+            var visible = ""
+            for c in text {
+                buffer.append(c)
+                visible += Controller.extractMuseResponseChannels(buffer: &buffer, state: &state).content ?? ""
+            }
+            visible += Controller.flushMuseResponseChannelRemainder(buffer: &buffer, state: &state).content ?? ""
+            #expect(visible == result.content)
+            #expect(state.stopReached == (text == framed))
+        }
+    }
+
     @Test("Muse response-template channels route reasoning and visible content")
     func museChannelsRouteReasoningAndContent() {
         let raw = "to=self<|message|>Need a concise answer.<|eom|>to=user<|message|>The sky is blue because of Rayleigh scattering.<|return|>"
