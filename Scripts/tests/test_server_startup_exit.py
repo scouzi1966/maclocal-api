@@ -64,6 +64,11 @@ class StartupSubprocessTests(unittest.TestCase):
         self.run_rejection(['mlx', '-m', str(model), '--prewarm', 'n'],
                            r'The AFM model failed to load')
 
+    def test_invalid_kv_eviction_exits_before_model_resolution(self):
+        self.run_rejection(['mlx', '-m', 'org/model', '--kv-eviction', 'invalid'],
+                           r'--kv-eviction must be none or streaming', expected_exit=os.EX_USAGE)
+        self.assertNotIn('Resolving', (self.work/'stderr.log').read_text())
+
     def test_default_mlx_skips_repository_probe(self):
         # An explicit GGUF selection must fail before any hub or Metal activity.
         self.run_rejection(['mlx', '-m', 'org/model', '--gguf-file', 'model.gguf'],

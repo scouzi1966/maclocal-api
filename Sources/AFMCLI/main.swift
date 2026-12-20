@@ -542,7 +542,7 @@ struct MlxCommand: ParsableCommand {
     @Flag(name: .long, help: "Opt-in repair helper: post-process tool call argument names to match the original tool schema (fixes model renaming e.g. path→filePath). Leave off for plain native/parity mode.")
     var fixToolArgs: Bool = false
 
-    @Option(name: .customLong("kv-eviction"), help: "KV cache eviction policy: streaming (StreamingLLM) or none (default)")
+    @Option(name: .customLong("kv-eviction"), help: "KV cache eviction policy. Use none (default). The streaming option is accepted for compatibility and has no effect.")
     var kvEviction: String?
 
     @Option(name: .long, help: "Default chat template kwargs as JSON (e.g. '{\"enable_thinking\": false}')")
@@ -647,6 +647,17 @@ struct MlxCommand: ParsableCommand {
     var helpJson: Bool = false
 
     func run() throws {
+        if let kvEviction {
+            switch kvEviction {
+            case "none":
+                break
+            case "streaming":
+                fputs("Warning: --kv-eviction streaming is accepted for compatibility. Streaming eviction is inactive.\n", stderr)
+            default:
+                throw ValidationError("--kv-eviction must be none or streaming")
+            }
+        }
+
         if deprecatedEnablePrefixCaching {
             if disablePrefixCaching {
                 fputs(
