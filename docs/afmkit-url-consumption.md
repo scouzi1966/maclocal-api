@@ -2,7 +2,7 @@
 
 ## Development builds
 
-AFM uses [AFMKit v0.1.20](https://github.com/scouzi1966/AFMKit/releases/tag/v0.1.20)
+AFM uses [AFMKit v0.1.21](https://github.com/scouzi1966/AFMKit/releases/tag/v0.1.21)
 for every provider. The manifest selects this exact version. The lock records
 the commit behind the tag. Run `Scripts/resolve-release-dependencies.sh`
 to verify access and resolve the locked graph.

@@ -124,8 +124,8 @@ for dependency in package.get("dependencies", []):
         fail(f"direct dependency {identity} is absent from Package.resolved")
     requirement = descriptor.get("requirement", {})
     if identity == "afmkit":
-        if requirement != {"exact": ["0.1.20"]}:
-            fail("afmkit must resolve the exact 0.1.20 release")
+        if requirement != {"exact": ["0.1.21"]}:
+            fail("afmkit must resolve the exact 0.1.21 release")
         if descriptor["location"] != {"remote": [{"urlString": pin["location"]}]}:
             fail("afmkit manifest and lock must use the same URL")
     if "revision" in requirement:
@@ -295,7 +295,7 @@ grep -Fq '.product(name: "AFMKitCore", package: "AFMKit")' "$example_manifest" |
 if grep -Fq 'package: "MacLocalAPI"' "$example_manifest"; then
   fail "independent core consumer still relies on a removed maclocal compatibility product"
 fi
-grep -Fq 'exact: "0.1.20"' "$example_manifest" || \
+grep -Fq 'exact: "0.1.21"' "$example_manifest" || \
   fail "independent core consumer must use the exact AFMKit release"
 
 for project in pyproject.toml pyproject-next.toml; do
