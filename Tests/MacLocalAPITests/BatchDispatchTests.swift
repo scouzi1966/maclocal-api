@@ -1490,6 +1490,61 @@ final class BatchCompletionsControllerTests: XCTestCase {
         }
     }
 
+    func testStreamingMuseBareJSONHasOneCompletionAndOneUsage() async throws {
+        service.responseChannelFormat = .muse
+        service.streamingResultFactory = { _ in
+            FakeBatchService.makeStreamingResult(chunks: [
+                AFMServerStreamChunk(text: #"{"literal":"<|eot|>"}"#),
+                AFMServerStreamChunk(text: "", promptTokens: 10, completionTokens: 8),
+                AFMServerStreamChunk(text: "", promptTokens: 10, completionTokens: 8, generateTime: 0.1),
+            ])
+        }
+        let json = """
+        {"requests":[{"custom_id":"muse-json","body":{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}],"response_format":{"type":"json_object"}}}]}
+        """
+        var headers = HTTPHeaders()
+        headers.contentType = .json
+        try await app.testable(method: .running(port: 0)).test(
+            .POST, "/v1/batch/completions", headers: headers, body: ByteBuffer(string: json)
+        ) { res async in
+            let body = res.body.string
+            XCTAssertEqual(res.status, .ok)
+            XCTAssertContains(body, #""content":"{\"literal\":\"<|eot|>\"}""#)
+            XCTAssertEqual(body.components(separatedBy: #""finish_reason":"stop""#).count, 2)
+            XCTAssertEqual(body.components(separatedBy: "completion_tokens").count, 2)
+        }
+    }
+
+    func testStreamingMuseBatchStopsAtEOTAndSanitizesOnlyVisibleJSON() async throws {
+        service.responseChannelFormat = .muse
+        service.streamingResultFactory = { _ in
+            FakeBatchService.makeStreamingResult(chunks: [
+                AFMServerStreamChunk(text: "to=self<|message|>private<|eom|>to=user<|message|>"),
+                AFMServerStreamChunk(text: "{\"ok\":true}<|eo"),
+                AFMServerStreamChunk(text: "t|>"),
+                AFMServerStreamChunk(text: "to=user<|message|>unexpected"),
+                AFMServerStreamChunk(text: "", promptTokens: 10, completionTokens: 99),
+            ])
+        }
+        let json = """
+        {"requests":[{"custom_id":"muse-json","body":{"model":"m","stream":true,"messages":[{"role":"user","content":"hi"}],"response_format":{"type":"json_object"}}}]}
+        """
+        var headers = HTTPHeaders()
+        headers.contentType = .json
+        try await app.testable(method: .running(port: 0)).test(
+            .POST, "/v1/batch/completions", headers: headers, body: ByteBuffer(string: json)
+        ) { res async in
+            let body = res.body.string
+            XCTAssertEqual(res.status, .ok)
+            XCTAssertContains(body, #""content":"{\"ok\":true}""#)
+            XCTAssertContains(body, #""finish_reason":"stop""#)
+            XCTAssertContains(body, "[DONE]")
+            XCTAssertFalse(body.contains("unexpected"))
+            XCTAssertFalse(body.contains("<|"))
+            XCTAssertFalse(body.contains("completion_tokens"))
+        }
+    }
+
     func testMultipleRequestsAllGetResponses() async throws {
         let json = """
         {"requests":[{"custom_id":"a","body":{"model":"m","messages":[{"role":"user","content":"hi"}]}},{"custom_id":"b","body":{"model":"m","messages":[{"role":"user","content":"bye"}]}},{"custom_id":"c","body":{"model":"m","messages":[{"role":"user","content":"ok"}]}}]}

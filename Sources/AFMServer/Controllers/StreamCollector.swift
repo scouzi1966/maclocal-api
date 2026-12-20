@@ -71,7 +71,8 @@ enum StreamCollector {
         thinkStartTag: String = "<think>",
         thinkEndTag: String = "</think>",
         maxTokens: Int = Int.max,
-        responseChannelFormat: AFMResponseChannelFormat = .none
+        responseChannelFormat: AFMResponseChannelFormat = .none,
+        structuredOutput: Bool = false
     ) async throws -> CollectedResult {
         var fullText = ""
         var allLogprobs: [AFMServerResolvedLogprob] = []
@@ -122,7 +123,8 @@ enum StreamCollector {
                 responseChannelFormat: responseChannelFormat,
                 extractThinking: extractThinking,
                 thinkStartTag: thinkStartTag,
-                thinkEndTag: thinkEndTag
+                thinkEndTag: thinkEndTag,
+                structuredOutput: structuredOutput
             )
             content = parsed.content?.isEmpty == true ? nil : parsed.content
             reasoningContent = parsed.reasoning
@@ -148,7 +150,8 @@ enum StreamCollector {
         responseChannelFormat: AFMResponseChannelFormat,
         extractThinking: Bool,
         thinkStartTag: String = "<think>",
-        thinkEndTag: String = "</think>"
+        thinkEndTag: String = "</think>",
+        structuredOutput: Bool = false
     ) -> (content: String?, reasoning: String?) {
         switch responseChannelFormat {
         case .harmony:
@@ -158,7 +161,7 @@ enum StreamCollector {
                 reasoning: extracted.reasoning
             )
         case .muse:
-            let extracted = MLXChatCompletionsController.extractMuseResponseContent(from: fullText)
+            let extracted = MLXChatCompletionsController.extractMuseResponseContent(from: fullText, structuredOutput: structuredOutput)
             return (
                 content: extracted.content.isEmpty ? nil : extracted.content,
                 reasoning: extracted.reasoning

@@ -248,11 +248,13 @@ struct BatchCompletionsController: RouteCollection {
                 var harmonyBuffer = ""
                 var harmonyState = MLXChatCompletionsController.HarmonyState()
                 var museBuffer = ""
-                var museState = MLXChatCompletionsController.MuseResponseChannelState()
+                var museState = MLXChatCompletionsController.MuseResponseChannelState(
+                    structuredOutput: deferStructuredOutputContent
+                )
 
                 for try await chunk in streamResult.stream {
                     tokenCount += 1
-                    fullText += chunk.text
+                    if responseChannelFormat != .muse { fullText += chunk.text }
 
                     var event: [String: Any] = [
                         "custom_id": customId,
@@ -289,9 +291,12 @@ struct BatchCompletionsController: RouteCollection {
                         if let reasoning = extracted.reasoning {
                             delta["reasoning_content"] = reasoning
                         }
-                        if !deferStructuredOutputContent,
-                           let content = extracted.content, !content.isEmpty {
-                            delta["content"] = content
+                        if let content = extracted.content, !content.isEmpty {
+                            if deferStructuredOutputContent {
+                                fullText += content
+                            } else {
+                                delta["content"] = content
+                            }
                         }
                     } else if extractThinking && !chunk.text.isEmpty {
                         thinkBuffer += chunk.text
@@ -343,7 +348,7 @@ struct BatchCompletionsController: RouteCollection {
 
                     var choiceDict: [String: Any] = ["index": 0, "delta": delta]
 
-                    if let ct = chunk.completionTokens {
+                    if chunk.completionTokens != nil || museState.stopReached {
                         // Final chunk with usage
                         if !deferStructuredOutputContent && responseChannelFormat == .harmony && !harmonyBuffer.isEmpty {
                             let remaining = MLXChatCompletionsController.extractHarmonyChannels(
@@ -373,7 +378,7 @@ struct BatchCompletionsController: RouteCollection {
                             }
                             choiceDict["delta"] = delta
                         }
-                        if !deferStructuredOutputContent && responseChannelFormat == .muse && !museBuffer.isEmpty {
+                        if responseChannelFormat == .muse && !museBuffer.isEmpty {
                             let remaining = MLXChatCompletionsController.flushMuseResponseChannelRemainder(
                                 buffer: &museBuffer,
                                 state: &museState
@@ -383,8 +388,12 @@ struct BatchCompletionsController: RouteCollection {
                                 delta["reasoning_content"] = existing + r
                             }
                             if let c = remaining.content, !c.isEmpty {
-                                let existing = delta["content"] as? String ?? ""
-                                delta["content"] = existing + c
+                                if deferStructuredOutputContent {
+                                    fullText += c
+                                } else {
+                                    let existing = delta["content"] as? String ?? ""
+                                    delta["content"] = existing + c
+                                }
                             }
                             choiceDict["delta"] = delta
                         }
@@ -422,11 +431,15 @@ struct BatchCompletionsController: RouteCollection {
 
                         choiceDict["finish_reason"] = (hasToolCalls || chunk.toolCalls != nil) ? "tool_calls" : "stop"
                         if let pt = chunk.promptTokens { promptTokens = pt }
-                        event["usage"] = [
-                            "prompt_tokens": promptTokens,
-                            "completion_tokens": ct,
-                            "total_tokens": promptTokens + ct
-                        ]
+                        // An explicit Muse turn boundary may precede the runtime's
+                        // usage chunk. Never invent a count for a cancelled stream.
+                        if let ct = chunk.completionTokens {
+                            event["usage"] = [
+                                "prompt_tokens": promptTokens,
+                                "completion_tokens": ct,
+                                "total_tokens": promptTokens + ct
+                            ]
+                        }
                     }
 
                     event["choices"] = [choiceDict]
@@ -435,6 +448,7 @@ struct BatchCompletionsController: RouteCollection {
                        let jsonStr = String(data: jsonData, encoding: .utf8) {
                         continuation.yield("data: \(jsonStr)\n\n")
                     }
+                    if museState.stopReached || (responseChannelFormat == .muse && chunk.completionTokens != nil) { break }
                 }
             } else {
                 // Non-streaming: use StreamCollector for full post-processing
@@ -444,7 +458,8 @@ struct BatchCompletionsController: RouteCollection {
                     thinkStartTag: thinkStart,
                     thinkEndTag: thinkEnd,
                     maxTokens: effectiveMaxTokens,
-                    responseChannelFormat: responseChannelFormat
+                    responseChannelFormat: responseChannelFormat,
+                    structuredOutput: OpenAIResponseFormatPolicy.requiresStructuredOutputSanitization(effectiveResponseFormat)
                 )
 
                 let choiceLogprobs = MLXChatCompletionsController.buildChoiceLogprobs(collected.logprobs)

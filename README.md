@@ -279,7 +279,7 @@ afm radio -s "Late night in Montreal, mellow swing, warm club acoustics" --bpm 9
 ~~~
 
 You can also pass `--ace-models` directly to either command. For an app that uses only
-AFMKit, see [MusicDemo](https://github.com/scouzi1966/AFMKit/tree/541a2fb1675285a702de550bfdbb42f0ce67725d/Examples/MusicDemo).
+AFMKit, see [MusicDemo](https://github.com/scouzi1966/AFMKit/tree/v0.1.19/Examples/MusicDemo).
 
 To use the service instead, unset `AFM_ACE_MUSIC_MODELS` and start the official
 [ACE Music V1 Flash service](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md)
@@ -377,6 +377,29 @@ afm embed
 
 For vision-language models, add `--vlm` and pass one or more files with `--media`.
 
+### Muse Glimmer 1.5 30B
+
+The [4-bit MLX conversion](https://huggingface.co/mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit)
+uses the vision loader for both text and images. Pass a local model folder
+in place of the repository ID to reuse an existing download.
+
+```bash
+model=mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit
+afm mlx -m "$model" --vlm --reasoning-effort low -s "What is the capital of Canada?"
+afm mlx -m "$model" --vlm --reasoning-effort medium --media photo.jpg -s "Describe this image."
+```
+
+Choose `low`, `medium`, `high` or `xhigh`. The template defaults to `xhigh`.
+`--max-tokens` counts reasoning and answer tokens together. Use `low` for a
+short reply. `--no-think` also selects `low` on Muse. Video is unsupported.
+
+After building AFM, run the offline CLI, four reasoning levels, streaming,
+image and tool checks with a local copy of this checkpoint.
+
+```bash
+python3 Scripts/test-muse-glimmer.py --model /path/to/Muse-Glimmer-1.5-30B-MLX-4bit
+```
+
 ## Performance controls
 
 Defaults are a good starting point. Use these when the workload calls for them:
@@ -460,8 +483,7 @@ This maclocal-api consumer package separately defines its application adapters:
 - `AFMServer` — Vapor HTTP layer
 - `afm` — CLI executable
 
-The development build pins the merged AFMKit commit for Qwen4 and ACE Music.
-Public releases require an exact SwiftPM version. See
+AFM pins [AFMKit v0.1.19](https://github.com/scouzi1966/AFMKit/releases/tag/v0.1.19) by exact SwiftPM version. See
 [AFMKit URL consumption](docs/afmkit-url-consumption.md) for the dependency and
 publication policy. Release tooling fails closed unless the manifest, lock,
 public tag, and anonymously fetchable revision all agree.

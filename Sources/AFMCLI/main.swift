@@ -305,7 +305,7 @@ struct MlxCommand: ParsableCommand {
           --fix-tool-args: Opt-in repair-mode helper that post-processes tool call arg names to match original tool schema
           --enable-grammar-constraints: Enable grammar-constrained decoding engine. When active, API requests with strict: true on tools or response_format.json_schema use xgrammar for token-level enforcement. Without this flag, strict: true is silently downgraded to best-effort.
           --no-think: Disable thinking/reasoning when supported; for Muse, requests the lowest reasoning strength
-          --reasoning-effort: Default reasoning effort for compatible models: low, high, or max
+          --reasoning-effort: Default reasoning effort for compatible models: low, medium, high, xhigh, or max
           --concurrent: Maximum concurrent requests; values greater than one enable batch mode
           --default-chat-template-kwargs: JSON object merged into chat template context
           --cache-profile-path: Write cache timing profile records as JSONL
@@ -329,7 +329,7 @@ struct MlxCommand: ParsableCommand {
           top_k: int (not in OpenAI spec)
           min_p: float (not in OpenAI spec)
           repetition_penalty: float (also accepts repeat_penalty, not in OpenAI spec)
-          reasoning_effort: Reasoning effort for compatible models: low, high, or max
+          reasoning_effort: Reasoning effort for compatible models: low, medium, high, xhigh, or max
           chat_template_kwargs: object e.g. {"enable_thinking": false} (AFM-specific)
         extra_response_fields:
           choices[].message.reasoning_content: Extracted <think> reasoning (AFM-specific)
@@ -394,6 +394,7 @@ struct MlxCommand: ParsableCommand {
           - vision model inference with images
         examples:
           - afm mlx -m Qwen/Qwen3-Coder-Next-4bit --port 9999
+          - afm mlx -m mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit --reasoning-effort low -s "What is the capital of Canada?"
           - afm mlx -m mlx-community/Qwen4-35B-A3B-4bit --no-think --max-tokens 256 -s "Write a Swift hello world"
           - afm mlx -m mlx-community/Llama-3.1-8B-Instruct-4bit --top-k 40 --min-p 0.05
           - afm mlx -m org/model -s "Explain quicksort" --temperature 0.7
@@ -595,7 +596,7 @@ struct MlxCommand: ParsableCommand {
 
     @Option(
         name: .customLong("reasoning-effort"),
-        help: "Reasoning effort for compatible models: low, high, or max."
+        help: "Reasoning effort for compatible models: low, medium, high, xhigh, or max. Muse Glimmer 1.5 maps max to xhigh."
     )
     var reasoningEffort: String?
 
@@ -828,8 +829,8 @@ struct MlxCommand: ParsableCommand {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
         if let normalizedReasoningEffort {
-            guard ["low", "high", "max"].contains(normalizedReasoningEffort) else {
-                fputs("Error: --reasoning-effort must be low, high, or max\n", stderr)
+            guard ["low", "medium", "high", "xhigh", "max"].contains(normalizedReasoningEffort) else {
+                fputs("Error: --reasoning-effort must be low, medium, high, xhigh, or max\n", stderr)
                 throw ExitCode.failure
             }
             parsedKwargs["reasoning_effort"] = normalizedReasoningEffort

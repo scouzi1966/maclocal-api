@@ -2033,12 +2033,16 @@ struct MLXChatCompletionsController: RouteCollection {
         case none
         case awaitingName
         case reasoning
+        case commentary
         case content
         case discard
         case done
     }
 
     struct MuseResponseChannelState {
+        var structuredOutput = false
+        var inJSONString = false
+        var jsonEscape = false
         var channel: MuseResponseChannel = .none
         var nameBuf: String = ""
         var stopReached: Bool = false
@@ -2178,6 +2182,29 @@ struct MLXChatCompletionsController: RouteCollection {
 
     private static let museMaxControlLen = 18   // "to=self<|message|>" / "to=user<|message|>"
 
+    /// Match outer frame boundaries without treating JSON string literals as controls.
+    private static func museBoundary(
+        in text: String, boundaries: [String], state: inout MuseResponseChannelState
+    ) -> Range<String.Index>? {
+        guard state.structuredOutput, state.channel == .content else {
+            return boundaries.compactMap { text.range(of: $0) }.min { $0.lowerBound < $1.lowerBound }
+        }
+        for index in text.indices {
+            let char = text[index]
+            if state.jsonEscape {
+                state.jsonEscape = false
+            } else if state.inJSONString && char == "\\" {
+                state.jsonEscape = true
+            } else if char == "\"" {
+                state.inJSONString.toggle()
+            } else if !state.inJSONString && char == "<",
+                      let marker = boundaries.first(where: { text[index...].hasPrefix($0) }) {
+                return index..<text.index(index, offsetBy: marker.count)
+            }
+        }
+        return nil
+    }
+
     /// Extract Muse response-template channels. Muse may emit `to=self<|message|>`
     /// for internal reasoning and `to=user<|message|>` for visible assistant text.
     /// Routes those channels to OpenAI `reasoning_content` and `content`, strips
@@ -2196,6 +2223,12 @@ struct MLXChatCompletionsController: RouteCollection {
                 break parseLoop
 
             case .none:
+                // Constrained decoding can start directly with a JSON value.
+                if state.structuredOutput, let first = buffer.first(where: { !$0.isWhitespace }),
+                   "{[\"`-0123456789".contains(first) {
+                    state.channel = .content
+                    continue parseLoop
+                }
                 if let r = buffer.range(of: "to=") {
                     buffer = String(buffer[r.upperBound...])
                     state.channel = .awaitingName
@@ -2218,6 +2251,7 @@ struct MLXChatCompletionsController: RouteCollection {
                     state.nameBuf = ""
                     switch name {
                     case "self": state.channel = .reasoning
+                    case "commentary": state.channel = .commentary
                     case "user", "assistant": state.channel = .content
                     default: state.channel = .discard
                     }
@@ -2230,49 +2264,42 @@ struct MLXChatCompletionsController: RouteCollection {
                     break parseLoop
                 }
 
-            case .reasoning, .content, .discard:
-                let eomRange = buffer.range(of: "<|eom|>")
-                let returnRange = buffer.range(of: "<|return|>")
-                let nextMarker: (range: Range<String.Index>, isReturn: Bool)?
-                if let e = eomRange, let r = returnRange {
-                    nextMarker = (e.lowerBound < r.lowerBound) ? (e, false) : (r, true)
-                } else if let e = eomRange {
-                    nextMarker = (e, false)
-                } else if let r = returnRange {
-                    nextMarker = (r, true)
-                } else {
-                    nextMarker = nil
-                }
-
-                if let marker = nextMarker {
-                    let text = String(buffer[..<marker.range.lowerBound])
+            case .reasoning, .content, .commentary, .discard:
+                // Glimmer 1.5 ends turns with eot. eom only changes recipients.
+                let boundaries = ["<|eom|>", "<|eot|>", "<|return|>"]
+                let marker = museBoundary(in: buffer, boundaries: boundaries, state: &state)
+                if let marker {
+                    let text = String(buffer[..<marker.lowerBound])
                     switch state.channel {
                     case .reasoning: reasoning += text
+                    case .commentary: content += text + "\n\n"
                     case .content: content += text
                     default: break
                     }
-                    buffer = String(buffer[marker.range.upperBound...])
-                    if marker.isReturn {
+                    let endTurn = buffer[marker] != "<|eom|>"
+                    buffer = String(buffer[marker.upperBound...])
+                    if endTurn {
                         state.channel = .done
                         state.stopReached = true
                     } else {
                         state.channel = .none
                     }
-                } else if buffer.count > Self.museMaxControlLen {
-                    let safeEnd = buffer.index(buffer.endIndex, offsetBy: -Self.museMaxControlLen)
+                } else {
+                    // Emit even a short first token immediately unless it could start a control.
+                    let holdback = boundaries.map { partialBoundaryHoldback(buffer, $0) }.max() ?? 0
+                    let safeEnd = buffer.index(buffer.endIndex, offsetBy: -holdback)
                     let text = String(buffer[buffer.startIndex..<safeEnd])
                     switch state.channel {
                     case .reasoning: reasoning += text
-                    case .content: content += text
+                    case .content, .commentary: content += text
                     default: break
                     }
                     buffer = String(buffer[safeEnd...])
                     break parseLoop
-                } else {
-                    break parseLoop
                 }
             }
         }
+        if state.stopReached { buffer = "" }
 
         return (
             reasoning: reasoning.isEmpty ? nil : reasoning,
@@ -2290,7 +2317,7 @@ struct MLXChatCompletionsController: RouteCollection {
         if !buffer.isEmpty {
             switch state.channel {
             case .reasoning: reasoning += buffer
-            case .content: content += buffer
+            case .content, .commentary: content += buffer
             default: break
             }
             buffer = ""
@@ -2301,9 +2328,11 @@ struct MLXChatCompletionsController: RouteCollection {
         )
     }
 
-    static func extractMuseResponseContent(from text: String) -> (content: String, reasoning: String?) {
+    static func extractMuseResponseContent(
+        from text: String, structuredOutput: Bool = false
+    ) -> (content: String, reasoning: String?) {
         var buffer = text
-        var state = MuseResponseChannelState()
+        var state = MuseResponseChannelState(structuredOutput: structuredOutput)
         var allReasoning = ""
         var allContent = ""
         while !buffer.isEmpty {
@@ -2461,10 +2490,15 @@ struct MLXChatCompletionsController: RouteCollection {
         let cleanedContent = sanitizeContent(content)
         let finalContent: String
         let reasoningContent: String?
-        if extractLeadingStructuredThinking {
+        let leading = content.trimmingCharacters(in: .whitespacesAndNewlines)
+        if extractLeadingStructuredThinking, responseChannelFormat == .muse,
+           leading.hasPrefix("to=") || leading.hasPrefix("<|start|>") || leading.hasPrefix("assistant to=") {
+            let parsed = extractMuseResponseContent(from: leading, structuredOutput: true)
+            finalContent = sanitizeContent(parsed.content)
+            reasoningContent = parsed.reasoning
+        } else if extractLeadingStructuredThinking {
             // Only a leading control block is reasoning. Markers inside JSON
             // strings remain opaque data, including after a leading block.
-            let leading = content.trimmingCharacters(in: .whitespacesAndNewlines)
             if !thinkStartTag.isEmpty, !thinkEndTag.isEmpty, leading.hasPrefix(thinkStartTag) {
                 let afterStart = leading.dropFirst(thinkStartTag.count)
                 if let end = afterStart.range(of: thinkEndTag) {
