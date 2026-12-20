@@ -29,12 +29,12 @@
 
 ## What's new
 
-### [AFM v0.9.20](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.20)
+### [AFM v0.9.21](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.21)
 
-- Run Muse Glimmer 1.5 with four reasoning levels, image input, streaming and tool calls.
-- Run Qwen4 35B on Apple Silicon with optimized prompt processing and decoding.
-- Generate music with ACE Music V1 Flash and use `afm radio` for continuous playback.
-- Get fixes for reasoning in tool calls, legacy completions, speech synthesis and interrupted DwarfStar model downloads with [AFMKit 0.1.21](https://github.com/scouzi1966/AFMKit/releases/tag/v0.1.21).
+- `afm mlx` defaults to MLX. Use `--mlx-runtime dwarfstar` to select DwarfStar.
+- The CLI and terminal chat show download size, progress, rate, ETA and filenames. Interrupted model weights resume from the saved bytes when the server supports range requests. Xet can save data in batches. AFM measures the average rate from bytes saved during this run and hides the ETA during pauses.
+- The WebUI shows Send when you type and cancels active streams on Stop. On mobile, tap Send or press Control+Enter. By default, Enter adds a newline.
+- Affected Qwen2.5 checkpoints can answer with browser tools enabled. Fixed-model servers report unsupported model changes instead of claiming success.
 
 AFM turns an Apple Silicon Mac into a private, OpenAI-compatible AI server. Run Hugging Face MLX models or Apple’s on-device Foundation Model, then connect the clients and SDKs you already use.
 
@@ -50,26 +50,26 @@ AFM turns an Apple Silicon Mac into a private, OpenAI-compatible AI server. Run 
 ## Install
 
 > [!NOTE]
-> **Stable v0.9.20 is the recommended release.** Use `afm-next` only to
+> **Stable v0.9.21 is the recommended release.** Use `afm-next` only to
 > try a change that a later nightly adds. Check the release dates before switching.
 
-|  | Stable (v0.9.20) | Nightly (afm-next) |
+|  | Stable (v0.9.21) | Nightly (afm-next) |
 |---|---|---|
 | **Homebrew** | `brew install scouzi1966/afm/afm` | `brew install scouzi1966/afm/afm-next` |
 | **pip** | `pip install macafm` | `pip install --extra-index-url https://maclocal-ai.pages.dev/afm/wheels/simple/ macafm-next` |
-| **Release notes** | [v0.9.20](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.20) | [Latest nightly](https://github.com/scouzi1966/maclocal-api/releases) |
+| **Release notes** | [v0.9.21](https://github.com/scouzi1966/maclocal-api/releases/tag/v0.9.21) | [Latest nightly](https://github.com/scouzi1966/maclocal-api/releases) |
 
 ### Install a previous version
 
 Older stable releases are kept as pinned formulae in the Homebrew tap and as version-pinned wheels on PyPI. This is useful for reproducing an issue against a specific build or rolling back without waiting for a new release.
 
-**Homebrew** keeps older stable builds in versioned formulae such as `afm@0.9.19`.
-The [0.9.19 formula](https://github.com/scouzi1966/homebrew-afm/blob/main/afm%400.9.19.rb) can coexist with stable AFM.
+**Homebrew** keeps older stable builds in versioned formulae such as `afm@0.9.20`.
+The [0.9.20 formula](https://github.com/scouzi1966/homebrew-afm/blob/main/afm%400.9.20.rb) can coexist with stable AFM.
 Skip linking it and run its binary by the full path to keep your current `afm` command unchanged.
 
 ```bash
-brew install --skip-link scouzi1966/afm/afm@0.9.19
-"$(brew --prefix scouzi1966/afm/afm@0.9.19)/bin/afm" --version
+brew install --skip-link scouzi1966/afm/afm@0.9.20
+"$(brew --prefix scouzi1966/afm/afm@0.9.20)/bin/afm" --version
 ```
 
 The [Homebrew tap](https://github.com/scouzi1966/homebrew-afm) also lists pinned nightlies.
@@ -81,9 +81,9 @@ These examples create separate virtual environments and call each binary directl
 To test the previous stable version, run
 
 ```bash
-python3 -m venv .venv-afm-0919
-.venv-afm-0919/bin/python -m pip install macafm==0.9.19
-.venv-afm-0919/bin/afm --version
+python3 -m venv .venv-afm-0920
+.venv-afm-0920/bin/python -m pip install macafm==0.9.20
+.venv-afm-0920/bin/afm --version
 ```
 
 For the October 25 nightly, use a second environment.
@@ -176,9 +176,9 @@ can display local images inline; Terminal.app uses an explicit `/image` Quick Lo
 
 | Runtime | Best for | Start it |
 |---|---|---|
-| **MLX** | Open models, VLMs, agent controls, performance tuning | `afm mlx -m <model>` |
+| **MLX** (default for `afm mlx`) | Open models, VLMs, agent controls, performance tuning | `afm mlx -m <model>` |
 | **Apple Foundation Models** | Zero-download system model and `.fmadapter` LoRA adapters | `afm` |
-| **DwarfStar** | Compatible fixed-schedule Metal checkpoints | `afm mlx -m <owner/repo>` (auto-resolved) or `afm mlx -m <checkpoint.gguf> --mlx-runtime dwarfstar` |
+| **DwarfStar** | Compatible fixed-schedule Metal checkpoints | `afm mlx -m <owner/repo> --mlx-runtime dwarfstar` or `afm mlx -m <checkpoint.gguf> --mlx-runtime dwarfstar` |
 | **Gateway** | One model list for Ollama, LM Studio, Jan, and other local servers | `afm --gateway` |
 
 Model IDs without an organization default to `mlx-community`, so `Qwen3-0.6B-4bit` and `mlx-community/Qwen3-0.6B-4bit` both work. For stable, general-purpose MLX models, use `mlx-community`; experimental [`scouzi1966`](https://huggingface.co/scouzi1966) MLX artifacts require an unreleased maclocal-api version and are described in [Experimental `scouzi1966` MLX models](docs/experimental-mlx-models.md).
@@ -286,7 +286,7 @@ afm radio -s "Late night in Montreal, mellow swing, warm club acoustics" --bpm 9
 ~~~
 
 You can also pass `--ace-models` directly to either command. For an app that uses only
-AFMKit, see [MusicDemo](https://github.com/scouzi1966/AFMKit/tree/v0.1.21/Examples/MusicDemo).
+AFMKit, see [MusicDemo](https://github.com/scouzi1966/AFMKit/tree/v0.1.22/Examples/MusicDemo).
 
 To use the service instead, unset `AFM_ACE_MUSIC_MODELS` and start the official
 [ACE Music V1 Flash service](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md)
@@ -403,7 +403,9 @@ For vision-language models, add `--vlm` and pass one or more files with `--media
 
 The [4-bit MLX conversion](https://huggingface.co/mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit)
 uses the vision loader for both text and images. Pass a local model folder
-in place of the repository ID to reuse an existing download.
+in place of the repository ID to reuse an existing download. The first run
+downloads about 19.5 GB of weights. The terminal shows progress on stderr
+and prints the answer on stdout.
 
 ```bash
 model=mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit
@@ -505,7 +507,7 @@ This maclocal-api consumer package separately defines its application adapters:
 - `AFMServer` — Vapor HTTP layer
 - `afm` — CLI executable
 
-AFM pins [AFMKit v0.1.21](https://github.com/scouzi1966/AFMKit/releases/tag/v0.1.21) by exact SwiftPM version. See
+AFM pins [AFMKit v0.1.22](https://github.com/scouzi1966/AFMKit/releases/tag/v0.1.22) by exact SwiftPM version. See
 [AFMKit URL consumption](docs/afmkit-url-consumption.md) for the dependency and
 publication policy. Release tooling fails closed unless the manifest, lock,
 public tag, and anonymously fetchable revision all agree.

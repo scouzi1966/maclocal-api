@@ -13,7 +13,7 @@ Requirements:
 - Apple Intelligence enabled in System Settings
 """
 
-__version__ = "0.9.20"
+__version__ = "0.9.21"
 __author__ = "Sylvain Cousineau"
 
 from .cli import main, get_binary_path

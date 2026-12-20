@@ -1,0 +1,114 @@
+--- a/src/lib/components/app/chat/ChatForm/ChatForm.svelte
++++ b/src/lib/components/app/chat/ChatForm/ChatForm.svelte
+@@ -622,6 +622,7 @@
+ 			<ChatFormActions
+ 				bind:this={chatFormActionsRef}
+ 				canSend={canSubmit}
++				{canSubmit}
+ 				class="px-3"
+ 				{disabled}
+ 				{isLoading}
+--- a/src/lib/stores/chat/index.svelte.ts
++++ b/src/lib/stores/chat/index.svelte.ts
+@@ -795,7 +795,12 @@
+ 		const streamStateForStop = this.chatStreamingStates.get(convId);
+ 		const modelForStop = streamStateForStop?.model ?? ChatService.getStreamState(convId)?.model;
+ 
+-		void ChatService.cancelServerStream(convId, modelForStop);
++		// Give AFM a chance to cancel inference before the HTTP connection closes.
++		// A non-responsive server must not prevent local Stop from working.
++		await Promise.race([
++			ChatService.cancelServerStream(convId, modelForStop),
++			new Promise<void>((resolve) => setTimeout(resolve, 750))
++		]);
+ 		// an explicit stop leaves nothing to resume and kills a pending resume retry
+ 		ChatService.clearStreamState(convId);
+ 		this.streams.cancelResumeRetry(convId);
+--- a/src/lib/stores/tools.svelte.ts
++++ b/src/lib/stores/tools.svelte.ts
+@@ -432,6 +432,10 @@
+ 	 */
+ 	async resolveServerHome(): Promise<string | null> {
+ 		if (this._serverHome !== undefined) return this._serverHome;
++		// AFM does not offer filesystem tools. Only probe a server advertising one.
++		if (!this._serverTools.some((t) => t.function.name === BuiltInTool.SERVER_FILE_GLOB_SEARCH)) {
++			return null;
++		}
+ 
+ 		try {
+ 			const res = await ToolsService.executeToolRaw(BuiltInTool.SERVER_FILE_GLOB_SEARCH, {
+--- a/src/lib/services/chat.service.ts
++++ b/src/lib/services/chat.service.ts
+@@ -33,6 +33,7 @@
+ 	StreamConnectionState
+ } from '$lib/enums';
+ import { modelsStore } from '$lib/stores/models/index.svelte';
++import { serverStore } from '$lib/stores/server.svelte';
+ import { settingsStore } from '$lib/stores/settings/index.svelte';
+ import type { DatabaseMessageExtraMcpPrompt, DatabaseMessageExtraMcpResource } from '$lib/types';
+ import type {
+@@ -61,6 +62,9 @@
+ }
+ 
+ export class ChatService {
++	// One ephemeral cancellation key per running turn. Never persist it or put it in a URL.
++	private static stopKeys = new Map<string, string>();
++
+ 	// Per-chunk localStorage writes are throttled to at most one per
+ 	// conversation per interval (saveStreamStateThrottled). The resume offset
+ 	// only needs to be roughly current: on resume the server retransmits from
+@@ -109,8 +113,10 @@
+ 		try {
+ 			const id = streamIdentity(conversationId, model);
+ 
++			const key = ChatService.stopKeys.get(id);
++			if (!key) return;
+ 			await fetch(ChatService.buildStreamUrl(id), {
+-				headers: getAuthHeaders(),
++				headers: { ...getAuthHeaders(), 'X-AFM-Stream-Key': key },
+ 				method: 'DELETE'
+ 			});
+ 		} catch (e) {
+@@ -1127,6 +1133,9 @@
+ 		// Include model in request if provided (required in ROUTER mode)
+ 		if (options.model) {
+ 			requestBody.model = options.model;
++		} else if (serverStore.isModelMode && serverStore.props?.model_path) {
++			// Single-model AFM servers expose their active ID as model_path.
++			requestBody.model = serverStore.props.model_path;
+ 		}
+ 
+ 		requestBody.reasoning_format = disableReasoningParsing
+@@ -1217,6 +1226,7 @@
+ 			}
+ 		}
+ 
++		let pending: { id: string; key: string } | undefined;
+ 		try {
+ 			const headers: Record<string, string> = { ...getJsonHeaders() };
+ 
+@@ -1224,7 +1234,13 @@
+ 			// server side replay buffer and powers discoverActiveStream on tab reopen. with an explicit
+ 			// model the ::model suffix keeps the per model session distinct
+ 			if (stream && conversationId) {
+-				headers[HEADERS.X_CONVERSATION_ID_HEADER] = streamIdentity(conversationId, options.model);
++				const id = streamIdentity(conversationId, options.model);
++				const key = Array.from(crypto.getRandomValues(new Uint8Array(16)))
++					.map((b) => b.toString(16).padStart(2, '0')).join('');
++				pending = { id, key };
++				ChatService.stopKeys.set(id, key);
++				headers[HEADERS.X_CONVERSATION_ID_HEADER] = id;
++				headers['X-AFM-Stream-Key'] = key;
+ 				// persist the pending stream before the fetch: a reload during the model load or
+ 				// the prompt processing must still find its way back to the session once it exists
+ 				ChatService.saveStreamState(conversationId, 0, options.model ?? null);
+@@ -1315,5 +1331,9 @@
+ 			}
+ 
+ 			throw userFriendlyError;
++		} finally {
++			if (pending && ChatService.stopKeys.get(pending.id) === pending.key) {
++				ChatService.stopKeys.delete(pending.id);
++			}
+ 		}
+ 	}

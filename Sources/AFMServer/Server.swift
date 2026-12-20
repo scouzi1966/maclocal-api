@@ -980,40 +980,48 @@ public class Server: @unchecked Sendable {
             return ModelsResponse(object: "list", data: models, models: details)
         }
 
-        // Stub /models/load and /models/unload for router mode compatibility
-        // The webui calls these when switching models; we just acknowledge success
-        // since our backends manage their own model loading
-        app.on(.POST, "models", "load", body: .collect(maxSize: "1mb")) { req -> Response in
-            // Parse the requested model from the body
-            var modelName = "unknown"
-            if let body = req.body.data {
-                let bodyData = Data(buffer: body)
-                if let json = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
-                   let model = json["model"] as? String {
-                    modelName = model
+        // The fixed provider owns this process. Its unload() shuts down
+        // generation permanently. Only acknowledge a model that is already live.
+        for operation in ["load", "unload"] {
+            app.on(.POST, "models", .constant(operation), body: .collect(maxSize: "1mb")) { req async throws -> Response in
+                let input = try req.content.decode(WebModelOperation.self)
+                let id = input.model.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !id.isEmpty else { throw Abort(.badRequest, reason: "A model ID is required.") }
+                var loaded: Bool?
+                if id == (self.mlxModelID ?? "foundation") {
+                    loaded = true
+                } else if let discovery = req.application.backendDiscovery {
+                    await discovery.refreshIfStale()
+                    loaded = await discovery.allDiscoveredModels().first { $0.id == id }?.loaded
                 }
+                guard let loaded else {
+                    return try Self.jsonResponse(["success": false, "error": "Unknown model.", "model": id], status: .notFound)
+                }
+                guard operation == "load", loaded, input.extra_args?.isEmpty != false else {
+                    return try Self.jsonResponse([
+                        "success": false, "model": id, "loaded": loaded,
+                        "error": "This runtime has a fixed model. Start or stop its AFM server to change it."
+                    ], status: .conflict)
+                }
+                return try Self.jsonResponse(["success": true, "model": id, "loaded": true])
             }
-            req.logger.info("WebUI model load request: '\(modelName)'")
-
-            let response = Response(status: .ok)
-            response.headers.add(name: .contentType, value: "application/json")
-            response.headers.add(name: .accessControlAllowOrigin, value: "*")
-            // Echo back the model info so the webui confirms the switch
-            let responseBody: [String: Any] = [
-                "success": true,
-                "model": modelName
-            ]
-            if let data = try? JSONSerialization.data(withJSONObject: responseBody) {
-                response.body = .init(data: data)
-            }
-            return response
         }
-        app.on(.POST, "models", "unload", body: .collect(maxSize: "1mb")) { req -> Response in
-            let response = Response(status: .ok)
-            response.headers.add(name: .contentType, value: "application/json")
-            response.headers.add(name: .accessControlAllowOrigin, value: "*")
-            try response.content.encode(["success": true])
-            return response
+
+        if webuiEnabled {
+            // No server-side shell tools or replay buffer. Send empty catalogs
+            // so the UI doesn't interpret the SPA's HTML as an API reply.
+            app.get("tools") { _ in [String]() }
+            app.post("v1", "streams", "lookup") { _ in [String]() }
+            app.delete("v1", "stream") { req async throws -> Response in
+                guard let id = req.query[String.self, at: "conv_id"], !id.isEmpty,
+                      id.utf8.count <= 1024 else { throw Abort(.badRequest, reason: "Invalid conv_id.") }
+                guard let key = req.headers.first(name: "X-AFM-Stream-Key"),
+                      key.utf8.count == 32, key.allSatisfy(\.isHexDigit) else {
+                    throw Abort(.badRequest, reason: "Missing or invalid stream key.")
+                }
+                let cancelled = await req.inflightRegistry.cancelConversation(id, streamKey: key)
+                return try Self.jsonResponse(["cancelled": cancelled])
+            }
         }
 
         try app.register(collection: VisionAPIController())
@@ -1272,6 +1280,7 @@ public class Server: @unchecked Sendable {
     /// Custom CSS/JS to inject into webui (branding + auto-select default model + /metrics dashboard)
     private var customCSS: String {
         Self.customCSSTemplate.replacingOccurrences(of: "/*_IS_MLX_PLACEHOLDER*/false", with: mlxModelID != nil ? "true" : "false")
+            .replacingOccurrences(of: "/*_IS_ROUTER*/false", with: gatewayEnabled ? "true" : "false")
         + Self.dashboardTemplate
     }
     private static let customCSSTemplate = """
@@ -1327,8 +1336,7 @@ public class Server: @unchecked Sendable {
     }
 
     /* Hide page until branding + model selection complete */
-    body { opacity: 0 !important; }
-    body.afm-ready { opacity: 1 !important; transition: opacity 0.15s ease-in; }
+    /* Keep chat visible while the router discovers remote models. */
 
     body {
       color: var(--afm-ink);
@@ -1509,7 +1517,6 @@ public class Server: @unchecked Sendable {
     }
 
     @media (prefers-reduced-motion: reduce) {
-      body.afm-ready,
       [data-slot="input-area"] { transition: none !important; }
     }
     </style>
@@ -1522,7 +1529,7 @@ public class Server: @unchecked Sendable {
         function rebrand(){
             document.querySelectorAll('h1,h2,h3,p,span').forEach(function(el){
                 if(el.textContent==='llama.cpp' || el.textContent==='AFM'){
-                    el.textContent='AFM';
+                    if (el.textContent !== 'AFM') el.textContent='AFM';
                     if(!el.nextElementSibling?.classList?.contains('afm-sub')){
                         var sub = document.createElement('div');
                         sub.className = 'afm-sub';
@@ -1550,17 +1557,16 @@ public class Server: @unchecked Sendable {
             document.title=document.title.replace('llama.cpp','AFM');
         }
 
-        var _autoSelectDone = false;
         var _userClickedModel = false;
         var _isMultiModel = false; // detected from /v1/models count
 
         // Auto-select "foundation" model in router mode if no model is selected
         function autoSelectFoundation(){
             var trigger = getModelTrigger();
-            if(!trigger) { _autoSelectDone = true; return; }
+            if(!trigger) { return; }
             var txt = (trigger.textContent || '').trim();
             // Already selected
-            if(txt && !txt.includes('Select model')){ _autoSelectDone = true; return; }
+            if(txt && !txt.includes('Select model')){ return; }
             // Open the dropdown
             _selectingModel = true;
             trigger.click();
@@ -1588,7 +1594,6 @@ public class Server: @unchecked Sendable {
                         if(listbox){ trigger2.click(); }
                     }
                     _selectingModel = false;
-                    _autoSelectDone = true;
                 }, 150);
             }, 300);
         }
@@ -1720,44 +1725,18 @@ public class Server: @unchecked Sendable {
             _modelsCache = null;
         }
 
-        function waitForSpaAndReveal(){
-            // Wait for the SPA to render AND model auto-select to finish before revealing
-            var attempts = 0;
-            var check = setInterval(function(){
-                attempts++;
-                var h1 = document.querySelector('h1');
-                var spaReady = h1 || attempts > 50;
-                var selectReady = _autoSelectDone || attempts > 100; // max ~5s wait for select
-                if(spaReady && selectReady){
-                    clearInterval(check);
-                    rebrand();
-                    document.body.classList.add('afm-ready');
-                }
-            }, 50);
-        }
-
         function init(){
-            waitForSpaAndReveal();
-            // Discover if gateway mode has multiple models, then auto-select foundation.
-            fetch('/v1/models').then(function(r){return r.json()}).then(function(d){
-                var count = d && d.data ? d.data.length : 0;
-                _isMultiModel = count > 1;
-                // In router mode, auto-select foundation after SPA renders
-                if(_isMultiModel){
-                    // Wait for the SPA model list to populate, then auto-select
-                    var selectAttempts = 0;
-                    var selectInterval = setInterval(function(){
-                        selectAttempts++;
-                        var trigger = getModelTrigger();
-                        if(trigger || selectAttempts > 40){
-                            clearInterval(selectInterval);
-                            autoSelectFoundation();
-                        }
-                    }, 100);
-                } else {
-                    _autoSelectDone = true;
-                }
-            }).catch(function(){ _autoSelectDone = true; });
+            // Embedding models are not alternate chat servers.
+            _isMultiModel = /*_IS_ROUTER*/false;
+            if(_isMultiModel){
+                var attempts = 0;
+                var selectInterval = setInterval(function(){
+                    if(getModelTrigger() || ++attempts >= 40){
+                        clearInterval(selectInterval);
+                        if(!_userClickedModel) autoSelectFoundation();
+                    }
+                }, 100);
+            }
 
             // Update branding/info on real DOM changes rather than polling.
             var refreshTimer = null;
@@ -3324,6 +3303,11 @@ public class Server: @unchecked Sendable {
 enum GzipError: Error {
     case invalidData
     case decompressionFailed
+}
+
+private struct WebModelOperation: Content {
+    let model: String
+    let extra_args: [String]?
 }
 
 struct ModelsResponse: Content {

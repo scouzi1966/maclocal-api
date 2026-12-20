@@ -235,10 +235,14 @@ struct ServeCommand: ParsableCommand {
     }
 }
 
-private enum MLXRuntimeBackend: String, CaseIterable {
-    case auto
+enum MLXRuntimeBackend: String, CaseIterable, ExpressibleByArgument {
     case mlx
+    case auto
     case dwarfstar
+
+    init?(argument: String) {
+        self.init(rawValue: argument.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+    }
 }
 
 struct MlxCommand: ParsableCommand {
@@ -288,8 +292,8 @@ struct MlxCommand: ParsableCommand {
           --media: Image/video paths for VLM single-prompt mode (implies --vlm)
           --kv-bits: Quantize KV cache (4 or 8 bits) to reduce memory
           --prefill-step-size: Override prompt tokens per GPU pass (default: architecture-tuned)
-          --mlx-runtime: Runtime backend: auto, mlx, or dwarfstar (default: auto)
-          --gguf-file: Exact GGUF path inside a Hugging Face repository; otherwise AFM selects the largest model artifact that fits memory
+          --mlx-runtime: Runtime backend: mlx (default), auto, or dwarfstar
+          --gguf-file: Exact repository GGUF path for --mlx-runtime dwarfstar or auto
           --disable-prefix-caching: Disable the radix prefix cache (enabled by default)
           --enable-prefix-caching: Deprecated compatibility option; prefix caching is already enabled by default
           --mtp: Enable serial MTP self-speculative decoding for compatible Qwen models
@@ -375,7 +379,7 @@ struct MlxCommand: ParsableCommand {
           integration_pattern: Start server with `afm mlx -m <model>`, then point any OpenAI SDK client at http://127.0.0.1:9999/v1. Drop-in replacement for OpenAI API.
           limitations:
             - Single-sequence inference only (one request at a time, queued)
-            - Safetensors models use MLX; compatible DeepSeek V4 GGUF files auto-select DwarfStar
+            - MLX is the default. Use --mlx-runtime dwarfstar for compatible DeepSeek V4 GGUF files, or --mlx-runtime auto for detection.
             - mlx-community/Qwen4-35B-A3B-4bit has no embedded MTP head. Leave --mtp off until sidecar output parity is verified.
             - JSON mode uses prompt injection, not grammar-constrained decoding
             - Apple Silicon Mac required (M1/M2/M3/M4)
@@ -394,7 +398,7 @@ struct MlxCommand: ParsableCommand {
           - vision model inference with images
         examples:
           - afm mlx -m Qwen/Qwen3-Coder-Next-4bit --port 9999
-          - afm mlx -m mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit --reasoning-effort low -s "What is the capital of Canada?"
+          - afm mlx -m mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit --vlm --reasoning-effort low -s "What is the capital of Canada?"
           - afm mlx -m mlx-community/Qwen4-35B-A3B-4bit --no-think --max-tokens 256 -s "Write a Swift hello world"
           - afm mlx -m mlx-community/Llama-3.1-8B-Instruct-4bit --top-k 40 --min-p 0.05
           - afm mlx -m org/model -s "Explain quicksort" --temperature 0.7
@@ -493,9 +497,9 @@ struct MlxCommand: ParsableCommand {
     var qwenNGramResidency: String = "mapped"
     @Option(name: .long, help: .hidden)
     var mlxKernels: String = "native"
-    @Option(name: .long, help: "Runtime backend: auto, mlx, or dwarfstar. auto selects vanilla DwarfStar for compatible DeepSeek V4 GGUF metadata; directory checkpoints use MLX.")
-    var mlxRuntime: String = "auto"
-    @Option(name: .customLong("gguf-file"), help: "Exact GGUF path inside a Hugging Face repository. By default AFM selects the largest model GGUF that fits memory and excludes speculative support files.")
+    @Option(name: .long, help: "Use MLX by default. Select dwarfstar for compatible DeepSeek V4 GGUF models or auto to detect them.")
+    var mlxRuntime: MLXRuntimeBackend = .mlx
+    @Option(name: .customLong("gguf-file"), help: "Exact GGUF path in a Hugging Face repository. Requires --mlx-runtime dwarfstar or auto.")
     var ggufFile: String?
     @Option(name: .long, help: "Pre-warm MLX kernels on startup for faster first response/TTFT (y/n, default: y)")
     var prewarm: String = "y"
@@ -538,7 +542,7 @@ struct MlxCommand: ParsableCommand {
     @Flag(name: .long, help: "Opt-in repair helper: post-process tool call argument names to match the original tool schema (fixes model renaming e.g. path→filePath). Leave off for plain native/parity mode.")
     var fixToolArgs: Bool = false
 
-    @Option(name: .customLong("kv-eviction"), help: "KV cache eviction policy: streaming (StreamingLLM) or none (default)")
+    @Option(name: .customLong("kv-eviction"), help: "KV cache eviction policy. Use none (default). The streaming option is accepted for compatibility and has no effect.")
     var kvEviction: String?
 
     @Option(name: .long, help: "Default chat template kwargs as JSON (e.g. '{\"enable_thinking\": false}')")
@@ -643,6 +647,17 @@ struct MlxCommand: ParsableCommand {
     var helpJson: Bool = false
 
     func run() throws {
+        if let kvEviction {
+            switch kvEviction {
+            case "none":
+                break
+            case "streaming":
+                fputs("Warning: --kv-eviction streaming is accepted for compatibility. Streaming eviction is inactive.\n", stderr)
+            default:
+                throw ValidationError("--kv-eviction must be none or streaming")
+            }
+        }
+
         if deprecatedEnablePrefixCaching {
             if disablePrefixCaching {
                 fputs(
@@ -908,7 +923,7 @@ struct MlxCommand: ParsableCommand {
             return
         }
         if runtimeBackend != .dwarfstar, dsparkSupportPath != nil {
-            throw ValidationError("--dspark-support requires --mlx-runtime dwarfstar or a DwarfStar executor checkpoint")
+            throw ValidationError("--dspark-support requires --mlx-runtime dwarfstar or --mlx-runtime auto with a compatible GGUF")
         }
         if runtimeBackend == .dwarfstar {
             if tui {
@@ -955,12 +970,9 @@ struct MlxCommand: ParsableCommand {
                 : try parsedKwargs.mapValues { try Self.afmJSONValue(from: $0) },
             forceDisableThinking: noThink
         )
-        let mlxModel = AFMMLXModel(
-            modelID: AFMModelID(rawValue: resolvedModel),
-            runtimeConfiguration: runtimeConfiguration,
-            resolver: resolver
-        )
-        let selectedModel = mlxModel.normalizeModel(resolvedModel)
+        let runtime = AFMMLXRuntime(
+            modelID: resolvedModel, configuration: runtimeConfiguration, resolver: resolver)
+        let selectedModel = runtime.modelID
 
         if tui {
             var metadata: [String: AFMJSONValue] = [:]
@@ -1011,7 +1023,7 @@ struct MlxCommand: ParsableCommand {
                 metadata: metadata
             )
             try ensureMLXMetalLibraryAvailable(verbose: verbose)
-            try runTerminalChat(TerminalChatConfiguration(
+            var terminalConfiguration = TerminalChatConfiguration(
                 backend: .mlx(modelID: selectedModel),
                 backendName: "MLX",
                 modelName: selectedModel,
@@ -1020,7 +1032,9 @@ struct MlxCommand: ParsableCommand {
                 streaming: !noStreaming,
                 useAlternateScreen: !noAltScreen,
                 initialAttachments: resolvedMediaURLs
-            ))
+            )
+            terminalConfiguration.mlxRuntime = runtime
+            try runTerminalChat(terminalConfiguration)
             return
         }
 
@@ -1046,7 +1060,8 @@ struct MlxCommand: ParsableCommand {
                 prompt,
                 modelID: selectedModel,
                 mediaPaths: resolvedMedia,
-                chatTemplateKwargs: parsedKwargs
+                chatTemplateKwargs: parsedKwargs,
+                runtime: runtime
             )
             return
         }
@@ -1057,7 +1072,8 @@ struct MlxCommand: ParsableCommand {
                 stdinContent,
                 modelID: selectedModel,
                 mediaPaths: resolvedMedia,
-                chatTemplateKwargs: parsedKwargs
+                chatTemplateKwargs: parsedKwargs,
+                runtime: runtime
             )
             return
         }
@@ -1098,14 +1114,7 @@ struct MlxCommand: ParsableCommand {
         let serverFailure = Mutex<(any Error)?>(nil)
         _ = Task {
             do {
-                let loadReporter = MLXLoadReporter(modelID: selectedModel)
-                loadReporter.start()
-                _ = try await mlxModel.load(progress: { fraction in
-                    let progress = Progress(totalUnitCount: 1_000)
-                    progress.completedUnitCount = Int64(fraction * 1_000)
-                    loadReporter.updateDownload(progress)
-                })
-                loadReporter.finish(success: true)
+                let mlxModel = try await MLXLoadReporter(modelID: selectedModel).load(runtime)
                 // Prewarm MLX Metal kernels (prefill + decode + gated-delta step) so the FIRST
                 // real request doesn't pay the one-time ~0.35s graph/kernel compilation that
                 // otherwise inflates time-to-first-token. Best-effort; never blocks serving.
@@ -1163,7 +1172,6 @@ struct MlxCommand: ParsableCommand {
                 }
                 try await server.start()
             } catch {
-                MLXLoadReporter.finishActiveWithError(error.localizedDescription)
                 serverFailure.withLock { $0 = error }
                 shouldKeepRunning = false
             }
@@ -1178,11 +1186,7 @@ struct MlxCommand: ParsableCommand {
     }
 
     private func resolveRuntimeBackend(model: String) throws -> MLXRuntimeBackend {
-        let normalized = mlxRuntime.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard let requested = MLXRuntimeBackend(rawValue: normalized) else {
-            throw ValidationError(
-                "--mlx-runtime must be one of: \(MLXRuntimeBackend.allCases.map(\.rawValue).joined(separator: ", "))")
-        }
+        let requested = mlxRuntime
         guard requested != .mlx else { return .mlx }
 
         let path = localModelPath(model)
@@ -1226,8 +1230,16 @@ struct MlxCommand: ParsableCommand {
     }
 
     private func resolveRemoteDwarfStarModelIfNeeded(_ model: String) throws -> String {
-        let requested = mlxRuntime.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard requested != MLXRuntimeBackend.mlx.rawValue else { return model }
+        if mlxRuntime == .mlx {
+            guard ggufFile == nil else {
+                throw ValidationError("--gguf-file requires --mlx-runtime dwarfstar or --mlx-runtime auto")
+            }
+            if model.lowercased().hasSuffix(".gguf"),
+               (try? URL(fileURLWithPath: localModelPath(model)).resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true {
+                throw ValidationError("For a compatible GGUF file use --mlx-runtime dwarfstar or --mlx-runtime auto")
+            }
+            return model
+        }
         let localPath = localModelPath(model)
         let obviousLocalPrefixes = ["/", "~/", "./", "../"]
         let looksLocal = obviousLocalPrefixes.contains { model.hasPrefix($0) }
@@ -1246,7 +1258,7 @@ struct MlxCommand: ParsableCommand {
         let result = SendableBox<Result<URL, Error>?>(nil)
         let loadReporter = MLXLoadReporter(
             modelID: model,
-            loadingLabel: "Resolving remote DwarfStar model")
+            loadingLabel: mlxRuntime == .auto ? "Checking repository format" : "Resolving DwarfStar checkpoint")
         loadReporter.start()
         group.enter()
         Task.detached {
@@ -1265,14 +1277,14 @@ struct MlxCommand: ParsableCommand {
 
         switch result.value {
         case .success(let url):
-            loadReporter.finish(success: true)
+            loadReporter.finish(success: true, status: "checkpoint resolved")
             print("[Runtime] Hugging Face GGUF resolved: \(model) -> \(url.lastPathComponent)")
             return url.path
         case .failure(let error as AFMDwarfStarHubSelectionError):
-            if requested == MLXRuntimeBackend.auto.rawValue,
+            if mlxRuntime == .auto,
                case .noModelGGUF = error,
                ggufFile == nil {
-                loadReporter.finish(success: true)
+                loadReporter.finish(success: true, status: "using MLX")
                 return model
             }
             loadReporter.finish(success: false, errorMessage: error.localizedDescription)
@@ -1348,7 +1360,7 @@ struct MlxCommand: ParsableCommand {
                 prompt,
                 modelID: modelID,
                 chatTemplateKwargs: chatTemplateKwargs,
-                runtimeBackend: .dwarfstar,
+                runtime: nil,
                 modelPath: checkpointPath)
             return
         }
@@ -1357,7 +1369,7 @@ struct MlxCommand: ParsableCommand {
                 stdinContent,
                 modelID: modelID,
                 chatTemplateKwargs: chatTemplateKwargs,
-                runtimeBackend: .dwarfstar,
+                runtime: nil,
                 modelPath: checkpointPath)
             return
         }
@@ -1455,16 +1467,17 @@ struct MlxCommand: ParsableCommand {
         modelID: String,
         mediaPaths: [String] = [],
         chatTemplateKwargs: [String: Any] = [:],
-        runtimeBackend: MLXRuntimeBackend = .mlx,
+        runtime: AFMMLXRuntime?,
         modelPath: String? = nil
     ) throws {
         let group = DispatchGroup()
         let output = SendableBox<Result<AFMResponse, Error>?>(nil)
-        // In single-prompt mode, suppress ALL output (stdout + stderr) during model loading
-        // and generation. Only the final response goes to stdout. --verbose overrides this.
+        // Keep stdout machine-readable. Only our progress display may use the
+        // original terminal while noisy provider diagnostics are redirected.
+        let quietMode = !verbose && !veryVerbose && !vv
+        let showProgress = !quietMode || isatty(STDERR_FILENO) != 0
         let stdoutFD = dup(STDOUT_FILENO)
         let stderrFD = dup(STDERR_FILENO)
-        let quietMode = !verbose && !veryVerbose && !vv
         if stdoutFD == -1 {
             throw ValidationError("Failed to save stdout for single-prompt mode")
         }
@@ -1486,7 +1499,14 @@ struct MlxCommand: ParsableCommand {
         Task {
             let engine: AFMEngine
             do {
-                if runtimeBackend == .dwarfstar {
+                let reporter = MLXLoadReporter(
+                    modelID: modelID,
+                    loadingLabel: runtime == nil ? "Loading DwarfStar model" : "Loading MLX model",
+                    outputFD: showProgress ? stderrFD : -1)
+                if let runtime {
+                    let loadedModel = try await reporter.load(runtime)
+                    engine = try AFMEngine(loadedMLXModel: loadedModel)
+                } else {
                     let registry = AFMProviderRegistry()
                     try registry.register(AFMDwarfStarProviderFactory())
                     engine = try AFMEngine(
@@ -1504,32 +1524,14 @@ struct MlxCommand: ParsableCommand {
                             "maxConcurrent": .integer(max(1, self.concurrent ?? 1))
                         ]),
                         registry: registry)
-                } else {
-                    engine = AFMEngine(
-                        backend: .mlx(modelID: modelID),
-                        config: EngineConfig(
-                    instructions: self.instructions,
-                    kvBits: self.kvBits,
-                    enablePrefixCaching: self.enablePrefixCaching,
-                    mlxKernels: self.mlxKernels,
-                    qwenNGramResidency: self.qwenNGramResidency,
-                    mtpEnabled: self.mtp,
-                    mtpDepth: self.mtpDepth,
-                    mtpModelID: self.mtpModel,
-                    eagle3DrafterPath: self.eagle3,
-                    enableGrammarConstraints: self.enableGrammarConstraints,
-                    toolCallParser: self.toolCallParser,
-                    prefillStepSize: self.prefillStepSize,
-                    kvEvictionPolicy: self.kvEviction ?? "none",
-                    fixToolArguments: self.fixToolArgs,
-                    forceVLM: self.vlm || !mediaPaths.isEmpty,
-                    cacheProfilePath: self.cacheProfilePath,
-                    trace: self.vv,
-                    gpuCapturePath: self.gpuCapture,
-                    gpuTraceDuration: self.gpuTrace,
-                    gpuProfile: self.gpuProfile || self.gpuProfileBw,
-                    gpuProfileBandwidth: self.gpuProfileBw
-                        ))
+                    reporter.start()
+                    do {
+                        _ = try await engine.load()
+                        reporter.finish(success: true)
+                    } catch {
+                        reporter.finish(success: false)
+                        throw error
+                    }
                 }
             } catch {
                 output.value = .failure(error)
@@ -1537,18 +1539,6 @@ struct MlxCommand: ParsableCommand {
                 return
             }
             do {
-                // Pre-load with progress bar (downloads if needed)
-                let loadReporter = MLXLoadReporter(modelID: modelID)
-                loadReporter.start()
-                _ = try await engine.load(
-                    progress: { fraction in
-                        let progress = Progress(totalUnitCount: 1_000)
-                        progress.completedUnitCount = Int64(fraction * 1_000)
-                        loadReporter.updateDownload(progress)
-                    }
-                )
-                loadReporter.finish(success: true)
-
                 var messages = [Message]()
                 if !self.instructions.isEmpty {
                     messages.append(Message(role: "system", content: self.instructions))
@@ -1604,7 +1594,6 @@ struct MlxCommand: ParsableCommand {
                 )
                 output.value = .success(res)
             } catch {
-                MLXLoadReporter.finishActiveWithError(error.localizedDescription)
                 output.value = .failure(error)
             }
             await engine.unload()
@@ -2594,264 +2583,141 @@ private func debugLog(_ message: @autoclosure () -> String) {
     print("DEBUG: \(message())")
 }
 
-private enum MLXLoadReporterStage: String {
-    case checkingCache = "checking cache"
-    case resuming
-    case downloading
-    case loadingModel = "loading model"
-    case ready
-}
-
 final class MLXLoadReporter: @unchecked Sendable {
-    private static let reporterLock = NSLock()
-    nonisolated(unsafe) private static weak var activeReporter: MLXLoadReporter?
-
     private let modelID: String
     private let loadingLabel: String
+    private let output: FileHandle?
+    private let terminal: Bool
     private let lock = NSLock()
-    private var stage: MLXLoadReporterStage = .checkingCache
-    private var downloadFraction: Double?
-    private var downloadCompletedBytes: Int64?
-    private var downloadTotalBytes: Int64?
-    private var downloadBytesPerSecond: Double?
-    private var downloadETA: TimeInterval?
-    private var downloadCurrentFiles: [String] = []
-    private var downloadCompletedFiles: Int?
-    private var downloadTotalFiles: Int?
-    private var downloadCurrentTransports: [String] = []
-    private var lastDownloadSample: (date: Date, completed: Int64)?
+    private var stage: MLXLoadStage = .checkingCache
+    private var download = ModelDownloadDisplay()
+    private var loadFraction: Double?
     private var timer: DispatchSourceTimer?
-    private var spinnerIndex: Int = 0
-    private var startedAt = Date()
     private var finished = false
-
+    private var startedAt = ProcessInfo.processInfo.systemUptime
+    private var lastLog: TimeInterval = 0
+    private var spinnerIndex = 0
     private let spinnerFrames = ["|", "/", "-", "\\"]
 
-    init(modelID: String, loadingLabel: String = "Loading MLX model") {
+    init(modelID: String, loadingLabel: String = "Loading MLX model", outputFD: Int32 = STDERR_FILENO) {
         self.modelID = modelID
         self.loadingLabel = loadingLabel
+        output = outputFD >= 0 ? FileHandle(fileDescriptor: outputFD, closeOnDealloc: false) : nil
+        terminal = isatty(outputFD) != 0
+    }
+
+    // Load once through the typed runtime. The generic model protocol only
+    // forwards a Double, losing byte counts, current files and transport.
+    func load(_ runtime: AFMMLXRuntime) async throws -> AFMMLXModel {
+        start()
+        do {
+            _ = try await runtime.load(
+                progress: { self.updateDownload($0) },
+                stage: { self.updateStage($0) })
+            finish(success: true)
+            return AFMMLXModel(
+                modelID: AFMModelID(rawValue: runtime.modelID),
+                attachedService: runtime.service)
+        } catch {
+            finish(success: false)
+            throw AFMError.loadingFailed(error.localizedDescription)
+        }
     }
 
     func start() {
-        Self.reporterLock.lock()
-        Self.activeReporter = self
-        Self.reporterLock.unlock()
-
-        startedAt = Date()
-        Self.writeDiagnostic("\(loadingLabel): \(modelID)\n")
-
+        guard let output else { return }
+        startedAt = ProcessInfo.processInfo.systemUptime
+        try? output.write(contentsOf: Data("\(loadingLabel): \(modelID)\n".utf8))
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-        timer.schedule(deadline: .now(), repeating: .milliseconds(200))
-        timer.setEventHandler { [weak self] in
-            self?.renderTick()
-        }
+        timer.schedule(deadline: .now() + .milliseconds(200), repeating: .milliseconds(200))
+        timer.setEventHandler { [weak self] in self?.renderTick() }
         self.timer = timer
         timer.resume()
     }
 
+    // Provider-neutral evaluation progress has no byte count or transport.
+    func updateLoadFraction(_ fraction: Double) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished, fraction.isFinite else { return }
+        loadFraction = min(1, max(0, fraction))
+    }
+
     func updateDownload(_ progress: Progress) {
-        let now = Date()
-        let completed = max(0, progress.completedUnitCount)
-        let total = max(0, progress.totalUnitCount)
+        guard output != nil else { return }
         lock.lock()
+        defer { lock.unlock() }
+        guard !finished, stage != .loadingModel, stage != .ready else { return }
         if stage != .resuming { stage = .downloading }
-        downloadFraction = total > 0 ? progress.fractionCompleted : nil
-        downloadCompletedBytes = completed
-        downloadTotalBytes = total > 1 ? total : nil
-        downloadCurrentFiles = progress.userInfo[AFMDownloadProgressUserInfo.currentFiles] as? [String] ?? []
-        downloadCompletedFiles = progress.userInfo[AFMDownloadProgressUserInfo.completedFiles] as? Int
-        downloadTotalFiles = progress.userInfo[AFMDownloadProgressUserInfo.totalFiles] as? Int
-        downloadCurrentTransports = progress.userInfo[AFMDownloadProgressUserInfo.currentTransports] as? [String] ?? []
-        if let previous = lastDownloadSample {
-            let elapsed = now.timeIntervalSince(previous.date)
-            let delta = completed - previous.completed
-            if elapsed >= 0.1, delta >= 0 {
-                let instantaneous = Double(delta) / elapsed
-                if instantaneous > 0 {
-                    downloadBytesPerSecond = downloadBytesPerSecond.map {
-                        ($0 * 0.7) + (instantaneous * 0.3)
-                    } ?? instantaneous
-                    if total > completed, let speed = downloadBytesPerSecond, speed > 0 {
-                        downloadETA = Double(total - completed) / speed
-                    } else {
-                        downloadETA = nil
-                    }
-                }
-            }
+        let now = ProcessInfo.processInfo.systemUptime
+        let previouslyComplete = download.isComplete
+        download.update(progress, now: now)
+        if download.isComplete && !previouslyComplete {
+            // A fast transition to loading can otherwise bypass the 200 ms timer.
+            write(download.line(now: now, resuming: stage == .resuming, width: columns), final: true)
         }
-        lastDownloadSample = (now, completed)
-        lock.unlock()
     }
 
-    private func updateStage(_ stage: MLXLoadReporterStage) {
+    private func updateStage(_ next: MLXLoadStage) {
         lock.lock()
-        self.stage = stage
-        if stage == .loadingModel || stage == .ready {
-            downloadFraction = nil
-            downloadCompletedBytes = nil
-            downloadTotalBytes = nil
-            downloadBytesPerSecond = nil
-            downloadETA = nil
-            downloadCurrentFiles = []
-            downloadCompletedFiles = nil
-            downloadTotalFiles = nil
-            downloadCurrentTransports = []
-            lastDownloadSample = nil
-        }
-        lock.unlock()
+        defer { lock.unlock() }
+        guard !finished else { return }
+        stage = next
+        lastLog = 0
+        download = ModelDownloadDisplay()
     }
 
-    func finish(success: Bool, errorMessage: String? = nil) {
+    func finish(success: Bool, status: String = "ready", errorMessage: String? = nil) {
         lock.lock()
-        guard !finished else {
-            lock.unlock()
-            return
-        }
+        defer { lock.unlock() }
+        guard !finished else { return }
         finished = true
-        let elapsed = Date().timeIntervalSince(startedAt)
         timer?.cancel()
         timer = nil
-        let memory = Self.currentResidentMemoryGB()
-        lock.unlock()
-
-        Self.reporterLock.lock()
-        if Self.activeReporter === self {
-            Self.activeReporter = nil
-        }
-        Self.reporterLock.unlock()
-
-        let status = success ? "ready" : "failed"
-        var line = String(
-            format: "[%@] %@ | mem %.2f GB | %.1fs",
-            success ? "done" : "fail",
-            status,
-            memory,
-            elapsed
-        )
-        if let errorMessage, !errorMessage.isEmpty {
-            line += " | \(errorMessage)"
-        }
-        Self.writeDiagnostic(Self.terminalSafeLine(line, clearExisting: true) + "\n")
-    }
-
-    static func finishActiveWithError(_ message: String) {
-        reporterLock.lock()
-        let active = activeReporter
-        reporterLock.unlock()
-        active?.finish(success: false, errorMessage: message)
+        guard output != nil else { return }
+        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+        var line = success ? "[done] \(status)" : "[fail] failed"
+        line += String(format: " | mem %.2f GB | %.1fs", Self.currentResidentMemoryGB(), elapsed)
+        if let errorMessage, !errorMessage.isEmpty { line += " | \(errorMessage)" }
+        write(line, final: true)
     }
 
     private func renderTick() {
         lock.lock()
-        if finished {
-            lock.unlock()
-            return
+        defer { lock.unlock() }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !finished, stage != .ready, terminal || now - lastLog >= 5 else { return }
+        lastLog = now
+        var line = ""
+        if terminal {
+            line = "[\(spinnerFrames[spinnerIndex])] "
+            spinnerIndex = (spinnerIndex + 1) % spinnerFrames.count
         }
-        let stage = self.stage
-        let downloadFraction = self.downloadFraction
-        let completedBytes = self.downloadCompletedBytes
-        let totalBytes = self.downloadTotalBytes
-        let bytesPerSecond = self.downloadBytesPerSecond
-        let eta = self.downloadETA
-        let currentFiles = self.downloadCurrentFiles
-        let completedFiles = self.downloadCompletedFiles
-        let totalFiles = self.downloadTotalFiles
-        let currentTransports = self.downloadCurrentTransports
-        spinnerIndex = (spinnerIndex + 1) % spinnerFrames.count
-        let spinner = spinnerFrames[spinnerIndex]
-        let elapsed = Date().timeIntervalSince(startedAt)
-        lock.unlock()
-
-        let memory = Self.currentResidentMemoryGB()
-
-        var line = String(
-            format: "[%@] %@ | mem %.2f GB | %.1fs",
-            spinner,
-            stage.rawValue,
-            memory,
-            elapsed
-        )
-        if stage == .downloading {
-            if let fraction = downloadFraction {
-                line += " | \(Self.progressBar(fraction: fraction, width: 18))"
-                line += String(format: " %5.1f%%", fraction * 100)
-            }
-            if let completedBytes, let totalBytes {
-                line += " | \(Self.formatBytes(completedBytes))/\(Self.formatBytes(totalBytes))"
-            }
-            if let bytesPerSecond, bytesPerSecond > 0 {
-                line += " | \(Self.formatBytes(Int64(bytesPerSecond)))/s"
-            }
-            if let eta, eta.isFinite, eta >= 0 {
-                line += " | ETA \(Self.formatDuration(eta))"
-            }
-            if let completedFiles, let totalFiles {
-                line += " | files \(completedFiles)/\(totalFiles)"
-            }
-            if let first = currentFiles.first {
-                line += " | \(first)"
-                if currentFiles.count > 1 { line += " (+\(currentFiles.count - 1))" }
-            }
-            let transports = Array(Set(currentTransports)).sorted()
-            line += " | transport \(transports.isEmpty ? "auto" : transports.joined(separator: "+"))"
+        if let loadFraction {
+            line += String(format: "Loading model %.2f%%", loadFraction * 100)
+        } else if stage == .downloading || stage == .resuming {
+            guard !download.isComplete else { return }
+            line += download.line(now: now, resuming: stage == .resuming, width: columns - line.count)
+        } else {
+            line += stage.rawValue + String(format: " | mem %.2f GB | %.1fs",
+                Self.currentResidentMemoryGB(), now - startedAt)
         }
-        Self.writeDiagnostic(Self.terminalSafeLine(line, clearExisting: true))
+        write(line, final: false)
     }
 
-    private static func terminalSafeLine(_ line: String, clearExisting: Bool) -> String {
-        guard isatty(STDERR_FILENO) != 0 else {
-            return "\r\(line)"
-        }
-
+    private var columns: Int {
+        guard terminal, let output else { return Int.max }
         var size = winsize()
-        let width: Int
-        if ioctl(STDERR_FILENO, UInt(TIOCGWINSZ), &size) == 0, size.ws_col > 1 {
-            width = Int(size.ws_col) - 1
-        } else {
-            width = 119
-        }
-        let clipped: String
-        if line.count <= width {
-            clipped = line
-        } else if width > 3 {
-            clipped = String(line.prefix(width - 3)) + "..."
-        } else {
-            clipped = String(line.prefix(width))
-        }
-        let erase = clearExisting ? "\u{1B}[2K" : ""
-        return "\r\(erase)\(clipped)"
+        guard ioctl(output.fileDescriptor, TIOCGWINSZ, &size) == 0, size.ws_col > 1 else { return 119 }
+        return Int(size.ws_col) - 1
     }
 
-    private static func writeDiagnostic(_ text: String) {
-        fputs(text, stderr)
-        fflush(stderr)
-    }
-
-    private static func progressBar(fraction: Double, width: Int) -> String {
-        let clamped = max(0.0, min(1.0, fraction))
-        let filled = Int((clamped * Double(width)).rounded(.down))
-        let bar = String(repeating: "#", count: filled) + String(repeating: "-", count: max(0, width - filled))
-        return "[\(bar)]"
-    }
-
-    private static func formatBytes(_ bytes: Int64) -> String {
-        let formatter = ByteCountFormatter()
-        formatter.allowedUnits = [.useKB, .useMB, .useGB, .useTB]
-        formatter.countStyle = .file
-        formatter.includesUnit = true
-        formatter.isAdaptive = true
-        return formatter.string(fromByteCount: bytes)
-    }
-
-    private static func formatDuration(_ seconds: TimeInterval) -> String {
-        let rounded = max(0, Int(seconds.rounded()))
-        if rounded >= 3_600 {
-            return String(format: "%dh%02dm", rounded / 3_600, (rounded % 3_600) / 60)
-        }
-        if rounded >= 60 {
-            return String(format: "%dm%02ds", rounded / 60, rounded % 60)
-        }
-        return "\(rounded)s"
+    private func write(_ line: String, final: Bool) {
+        guard let output else { return }
+        let width = columns
+        let clipped = line.count > width ? String(line.prefix(max(0, width - 1))) + "…" : line
+        let text = (terminal ? "\r\u{1B}[2K" : "") + clipped + (final || !terminal ? "\n" : "\r")
+        try? output.write(contentsOf: Data(text.utf8))
     }
 
     private static func currentResidentMemoryGB() -> Double {

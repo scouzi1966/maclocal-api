@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # test-kv-eviction.sh — Tests for --kv-eviction CLI flag.
 #
-# Validates that --kv-eviction streaming is accepted by the CLI, the server
+# Checks CLI compatibility only. Streaming eviction is inactive. The server
 # starts normally with it set, and basic generation still works.
 #
 # Usage:
@@ -86,7 +86,7 @@ api_stream() {
 start_server() {
   local extra_flags="${1:-}"
   echo "  Starting: $BIN mlx -m $MODEL --port $PORT $extra_flags"
-  MACAFM_MLX_MODEL_CACHE="$MODEL_CACHE" "$BIN" mlx -m "$MODEL" --port "$PORT" $extra_flags >/dev/null 2>&1 &
+  MACAFM_MLX_MODEL_CACHE="$MODEL_CACHE" "$BIN" mlx -m "$MODEL" --hostname 127.0.0.1 --port "$PORT" $extra_flags >/dev/null 2>&1 &
   SERVER_PID=$!
 
   # Wait up to 120s for readiness
@@ -243,18 +243,14 @@ echo "Section 4: Invalid --kv-eviction value is rejected"
 
 stop_server
 
-# Start a server with an invalid value — it should exit with a non-zero code.
-# We capture the exit code; we do NOT want it to hang, so give it 10s max.
+# A timeout, signal or model-load error is not a parser rejection.
 invalid_exit=0
-timeout 10 "$BIN" mlx -m "$MODEL" --port "$PORT" --kv-eviction invalid \
-  >/dev/null 2>&1 || invalid_exit=$?
-
-if [ "$invalid_exit" -ne 0 ]; then
-  run_test "Validation" "Invalid --kv-eviction value rejected (exit $invalid_exit)" "non-zero exit" "PASS"
+invalid_output=$(timeout 10 "$BIN" mlx -m "$MODEL" --hostname 127.0.0.1 --port "$PORT" \
+  --kv-eviction invalid 2>&1) || invalid_exit=$?
+if [[ "$invalid_exit" == 64 && "$invalid_output" == *"--kv-eviction must be none or streaming"* ]]; then
+  run_test "Validation" "Invalid --kv-eviction value rejected (exit $invalid_exit)" "usage error" "PASS"
 else
-  # Server started OK with an invalid value — still "passes" at flag-accepted level,
-  # but note it for review.
-  run_test "Validation" "Invalid --kv-eviction value rejected" "non-zero exit" "FAIL: server accepted invalid value (exit 0)"
+  run_test "Validation" "Invalid --kv-eviction value rejected" "usage error" "FAIL: expected CLI diagnostic and exit 64, got exit $invalid_exit"
 fi
 
 echo ""

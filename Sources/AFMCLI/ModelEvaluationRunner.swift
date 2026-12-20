@@ -194,11 +194,14 @@ extension MlxCommand {
             do {
                 let reporter = MLXLoadReporter(modelID: modelID)
                 reporter.start()
-                _ = try await engine.load(progress: { fraction in
-                    let progress = Progress(totalUnitCount: 1_000)
-                    progress.completedUnitCount = Int64(fraction * 1_000)
-                    reporter.updateDownload(progress)
-                })
+                do {
+                    _ = try await engine.load(progress: { fraction in
+                        reporter.updateLoadFraction(fraction)
+                    })
+                } catch {
+                    reporter.finish(success: false, status: "load failed")
+                    throw error
+                }
                 reporter.finish(success: true)
                 try Task.checkCancellation()
 

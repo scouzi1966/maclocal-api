@@ -42,17 +42,18 @@ class StartupSubprocessTests(unittest.TestCase):
         self.env = {key: value for key, value in os.environ.items() if not key.startswith('AFM_')}
         self.env.update(HF_HUB_OFFLINE='1', MACAFM_MLX_MODEL_CACHE=str(self.work))
 
-    def run_rejection(self, args, expected_error):
+    def run_rejection(self, args, expected_error, *, expected_exit=1):
         command = [str(Path(BINARY).resolve()), *args]
         result = subprocess.run(command, env=self.env, stdin=subprocess.DEVNULL,
                                 text=True, capture_output=True, timeout=TIMEOUT_SECONDS)
         (self.work/'stdout.log').write_text(result.stdout)
         (self.work/'stderr.log').write_text(result.stderr)
         (self.work/'result.json').write_text(json.dumps({'command': command, 'exit_code': result.returncode}, indent=2))
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, expected_exit, result.stdout + result.stderr)
         self.assertNotIn('Server shutdown complete.', result.stdout)
         self.assertNotIn('Unexpected argument', result.stderr)
-        self.assertNotIn('Usage:', result.stderr)
+        if expected_exit != os.EX_USAGE:
+            self.assertNotIn('Usage:', result.stderr)
         self.assertRegex(result.stderr, expected_error)
 
     def test_mlx_unsupported_local_config_exits_nonzero(self):
@@ -62,6 +63,18 @@ class StartupSubprocessTests(unittest.TestCase):
         # No weights or tokenizer exist; model construction must reject before inference.
         self.run_rejection(['mlx', '-m', str(model), '--prewarm', 'n'],
                            r'The AFM model failed to load')
+
+    def test_invalid_kv_eviction_exits_before_model_resolution(self):
+        self.run_rejection(['mlx', '-m', 'org/model', '--kv-eviction', 'invalid'],
+                           r'--kv-eviction must be none or streaming', expected_exit=os.EX_USAGE)
+        self.assertNotIn('Resolving', (self.work/'stderr.log').read_text())
+
+    def test_default_mlx_skips_repository_probe(self):
+        # An explicit GGUF selection must fail before any hub or Metal activity.
+        self.run_rejection(['mlx', '-m', 'org/model', '--gguf-file', 'model.gguf'],
+                           r'--gguf-file requires --mlx-runtime dwarfstar or --mlx-runtime auto',
+                           expected_exit=os.EX_USAGE)
+        self.assertNotIn('Resolving', (self.work/'stderr.log').read_text())
 
     def test_dwarfstar_tensorless_local_gguf_exits_nonzero(self):
         model = self.work/'tensorless.gguf'
@@ -75,8 +88,12 @@ class StartupSubprocessTests(unittest.TestCase):
         model.write_bytes(struct.pack('<4sIQQ', b'GGUF', 3, 0, 1)
                           + gguf_string('general.architecture')
                           + struct.pack('<I', 8) + gguf_string('deepseek4'))
-        self.run_rejection(['mlx', '-m', str(model), '--mlx-runtime', 'dwarfstar', '--prewarm', 'n'],
-                           r'(?m)^ds4: required metadata key is missing: deepseek4\.block_count$')
+        self.run_rejection(['mlx', '-m', str(model)], r'For a compatible GGUF file use --mlx-runtime',
+                           expected_exit=os.EX_USAGE)
+        for backend in ('auto', 'dwarfstar'):
+            with self.subTest(backend=backend):
+                self.run_rejection(['mlx', '-m', str(model), '--mlx-runtime', backend, '--prewarm', 'n'],
+                                   r'(?m)^ds4: required metadata key is missing: deepseek4\.block_count$')
 
     def test_gateway_bind_failure_exits_nonzero(self):
         with socket.socket() as occupied:

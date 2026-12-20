@@ -124,8 +124,8 @@ for dependency in package.get("dependencies", []):
         fail(f"direct dependency {identity} is absent from Package.resolved")
     requirement = descriptor.get("requirement", {})
     if identity == "afmkit":
-        if requirement != {"exact": ["0.1.21"]}:
-            fail("afmkit must resolve the exact 0.1.21 release")
+        if requirement != {"exact": ["0.1.22"]}:
+            fail("afmkit must resolve the exact 0.1.22 release")
         if descriptor["location"] != {"remote": [{"urlString": pin["location"]}]}:
             fail("afmkit manifest and lock must use the same URL")
     if "revision" in requirement:
@@ -212,7 +212,8 @@ for line in declared_paths:
         fail(f"declared submodule is not pinned by a gitlink: {path}")
 PY
 
-if grep -ERn \
+# The nested TUI package has its own SwiftPM dependency checkouts.
+if grep -ERn --exclude-dir=.build \
   '@testable import (AFMKitCore|AFMKitMLX|AFMKitDwarfStar|AFMOpenAICompat|AFMKitApple|AFMKitEmbeddings|AFMKitSpeech|AFMKitSpeechSynthesis|AFMKitVision|AFMKitServices|AFMKitMusic|AFMKitMusicMLX|AFMEvalKit)' \
   Tests --include='*.swift' >/dev/null; then
   fail "consumer tests reach into AFMKit provider internals"
@@ -295,7 +296,7 @@ grep -Fq '.product(name: "AFMKitCore", package: "AFMKit")' "$example_manifest" |
 if grep -Fq 'package: "MacLocalAPI"' "$example_manifest"; then
   fail "independent core consumer still relies on a removed maclocal compatibility product"
 fi
-grep -Fq 'exact: "0.1.21"' "$example_manifest" || \
+grep -Fq 'exact: "0.1.22"' "$example_manifest" || \
   fail "independent core consumer must use the exact AFMKit release"
 
 for project in pyproject.toml pyproject-next.toml; do

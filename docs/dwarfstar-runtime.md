@@ -7,18 +7,22 @@ public `AFMKitDwarfStar` product at the revision locked in `Package.resolved`.
 
 ## Model Selection
 
+`afm mlx` defaults to MLX and skips remote GGUF detection. To use DwarfStar,
+pass `--mlx-runtime dwarfstar`. To detect the runtime from the checkpoint,
+pass `--mlx-runtime auto`.
+
 The DwarfStar runtime accepts a local native GGUF file whose
 `general.architecture` metadata is `deepseek4`. With `--mlx-runtime auto`, AFM
 selects DwarfStar for that file without relying on its filename. Directory-based
 MLX or AFM safetensor checkpoints remain on the MLX runtime.
 
-AFM also accepts a Hugging Face repository ID directly. AFMKit lists the
+Both options accept a Hugging Face repository ID. AFMKit lists the
 repository GGUF artifacts, excludes DSpark/speculator support files from target
 model selection, downloads only the selected model, and then performs the same
 metadata-based runtime detection:
 
 ```bash
-afm mlx -m scouzi1966/DeepSeek-V4-Flash-0731-DwarfStar-GGUF -w
+afm mlx --mlx-runtime dwarfstar -m scouzi1966/DeepSeek-V4-Flash-0731-DwarfStar-GGUF -w
 ```
 
 When a repository contains multiple target checkpoints, AFM selects the largest
