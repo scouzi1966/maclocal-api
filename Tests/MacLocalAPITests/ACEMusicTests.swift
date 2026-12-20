@@ -1,5 +1,6 @@
 import AFMKitMusic
 import Foundation
+import Synchronization
 import Vapor
 import XCTest
 @testable import AFMServer
@@ -153,6 +154,21 @@ final class ACEMusicTests: XCTestCase {
         XCTAssertEqual(output, original)
         let count = await renderer.calls
         XCTAssertEqual(count, 1)
+    }
+
+    func testExpiredMusicKeyAcceptsNewRenderBeforeBackgroundCleanup() async throws {
+        let time = Mutex(ContinuousClock.now)
+        let store = MusicRequestStore(now: { time.withLock { $0 } })
+        let renderer = RouteRenderer()
+        _ = try await store.generate(render(), keys: ["A"], using: renderer)
+        time.withLock { $0 += .seconds(599) }
+        _ = try await store.generate(render(), keys: ["A"], using: renderer)
+        let beforeExpiry = await renderer.calls
+        XCTAssertEqual(beforeExpiry, 1)
+        time.withLock { $0 += .seconds(1) }
+        _ = try await store.generate(render(), keys: ["A"], using: renderer)
+        let afterExpiry = await renderer.calls
+        XCTAssertEqual(afterExpiry, 2)
     }
 
     func testMusicKeysPreventDuplicateTakesAfterTimeoutOrAudioEviction() async throws {

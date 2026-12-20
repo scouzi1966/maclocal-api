@@ -77,6 +77,8 @@ def main():
             ):
                 raise RuntimeError("Expected 48 kHz stereo output")
             frames = audio.getnframes()
+            if frames != RENDER_SECONDS * SAMPLE_RATE:
+                raise RuntimeError(f"Unexpected WAV duration ({frames} frames)")
             samples = audio.readframes(frames)
             expected = frames * STEREO_CHANNELS * audio.getsampwidth()
             if len(samples) != expected or not any(samples):

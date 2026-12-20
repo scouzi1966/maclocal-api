@@ -45,7 +45,11 @@ actor MusicRequestStore {
     private var saved: [String: Saved] = [:]
     private let byteLimit: Int
 
-    init(byteLimit: Int = MusicRequestStore.audioBudget) {
+    private let now: @Sendable () -> ContinuousClock.Instant
+
+    init(byteLimit: Int = MusicRequestStore.audioBudget,
+         now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
+        self.now = now
         self.byteLimit = byteLimit
     }
 
@@ -61,6 +65,9 @@ actor MusicRequestStore {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let fingerprint = Data(SHA256.hash(data: try encoder.encode(request)))
+        // A suspended process may resume before its scheduled cleanup runs.
+        let instant = now()
+        saved = saved.filter { $0.value.expiry > instant }
         if let entry = saved[key] {
             guard entry.fingerprint == fingerprint else { throw Failure.conflict }
             guard let audio = entry.audio else { throw Failure.unavailable }
@@ -94,7 +101,8 @@ actor MusicRequestStore {
     }
 
     private func save(key: String, fingerprint: Data, audio: Data?) {
-        saved[key] = Saved(fingerprint: fingerprint, expiry: .now + Self.retention, audio: audio)
+        let expiry = now() + Self.retention
+        saved[key] = Saved(fingerprint: fingerprint, expiry: expiry, audio: audio)
         // Keep the key even when its audio has to be evicted. Never turn an
         // identical retry into a fresh session during the retention window.
         var size = saved.values.reduce(0) { $0 + ($1.audio?.count ?? 0) }
@@ -105,11 +113,13 @@ actor MusicRequestStore {
         }
         Task { [weak self] in
             try? await Task.sleep(for: Self.retention)
-            await self?.expire(key)
+            await self?.expire(key, expiry: expiry)
         }
     }
 
-    private func expire(_ key: String) {
+    private func expire(_ key: String, expiry: ContinuousClock.Instant) {
+        // A delayed cleanup must not evict a newer render using the same key.
+        guard saved[key]?.expiry == expiry else { return }
         saved[key] = nil
     }
 }
