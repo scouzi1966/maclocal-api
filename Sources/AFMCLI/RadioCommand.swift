@@ -19,9 +19,9 @@ struct RadioCommand: AsyncParsableCommand {
     @Option(name: [.customShort("s"), .long], help: "Describe the sound of the quartet.")
     var prompt = MusicRadio.defaultPrompt
     @Option(help: "Quarter notes per minute (70–160).")
-    var bpm = 96
+    var bpm = MusicBackend.defaultRadioTempo
     @Option(help: "Bars per render (16–48). Four bars carry over to the next section.")
-    var bars = 24
+    var bars = MusicBackend.defaultRadioBars
     @Option(help: "Starting seed for the melody and performance.")
     var seed: UInt32?
     @Option(help: "Stop after this many sections. Omit for continuous playback.")
@@ -30,7 +30,7 @@ struct RadioCommand: AsyncParsableCommand {
     var output: String?
     @Flag(help: "Run the playback clock silently, including when recording.")
     var muted = false
-    @Option(help: "Local ACE Music port (default 23765).")
+    @Option(help: "Local ACE Music port (default \(MusicBackend.defaultServicePort)).")
     var acePort: UInt16?
     @Option(help: "Local model directory for native ACE Music generation.")
     var aceModels: String?
@@ -68,10 +68,19 @@ struct RadioCommand: AsyncParsableCommand {
             throw ValidationError(error.localizedDescription)
         }
         let service = try await MusicBackend.make(models: aceModels, port: acePort)
-        try await MusicRadio(generator: service).play(
-            prompt: prompt, bpm: bpm, bars: bars, seed: seed, sections: sections,
-            muted: muted, output: destination, progress: Self.report
-        )
+        do {
+            try await MusicRadio(generator: service).play(
+                prompt: prompt, bpm: bpm, bars: bars, seed: seed, sections: sections,
+                muted: muted, output: destination, progress: Self.report
+            )
+        } catch is CancellationError {
+            // AFMKit requests a stop and leaves any partial take recoverable.
+            if service is ACEMusic {
+                let message = "Radio stopped. Check the ACE Music library for a recoverable partial take.\n"
+                FileHandle.standardError.write(Data(message.utf8))
+            }
+            throw CancellationError()
+        }
     }
 
     static func launch(_ args: [String]) -> Never {
