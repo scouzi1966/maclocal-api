@@ -176,9 +176,9 @@ can display local images inline; Terminal.app uses an explicit `/image` Quick Lo
 
 | Runtime | Best for | Start it |
 |---|---|---|
-| **MLX** | Open models, VLMs, agent controls, performance tuning | `afm mlx -m <model>` |
+| **MLX** (default for `afm mlx`) | Open models, VLMs, agent controls, performance tuning | `afm mlx -m <model>` |
 | **Apple Foundation Models** | Zero-download system model and `.fmadapter` LoRA adapters | `afm` |
-| **DwarfStar** | Compatible fixed-schedule Metal checkpoints | `afm mlx -m <owner/repo>` (auto-resolved) or `afm mlx -m <checkpoint.gguf> --mlx-runtime dwarfstar` |
+| **DwarfStar** | Compatible fixed-schedule Metal checkpoints | `afm mlx -m <owner/repo> --mlx-runtime dwarfstar` or `afm mlx -m <checkpoint.gguf> --mlx-runtime dwarfstar` |
 | **Gateway** | One model list for Ollama, LM Studio, Jan, and other local servers | `afm --gateway` |
 
 Model IDs without an organization default to `mlx-community`, so `Qwen3-0.6B-4bit` and `mlx-community/Qwen3-0.6B-4bit` both work. For stable, general-purpose MLX models, use `mlx-community`; experimental [`scouzi1966`](https://huggingface.co/scouzi1966) MLX artifacts require an unreleased maclocal-api version and are described in [Experimental `scouzi1966` MLX models](docs/experimental-mlx-models.md).
@@ -403,7 +403,9 @@ For vision-language models, add `--vlm` and pass one or more files with `--media
 
 The [4-bit MLX conversion](https://huggingface.co/mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit)
 uses the vision loader for both text and images. Pass a local model folder
-in place of the repository ID to reuse an existing download.
+in place of the repository ID to reuse an existing download. The first run
+downloads about 19.5 GB of weights. The terminal shows progress on stderr
+and prints the answer on stdout.
 
 ```bash
 model=mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit

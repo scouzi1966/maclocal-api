@@ -393,6 +393,16 @@ public actor AFMEngine {
         }
     }
 
+    /// Reuse the CLI's already loaded model. The runtime owns loading so it
+    /// can report byte and file progress before the provider erases it to a fraction.
+    package init(loadedMLXModel model: AFMMLXModel) throws {
+        backend = .mlx(modelID: model.descriptor.modelID.rawValue)
+        engineConfig = EngineConfig()
+        foundationDriver = nil
+        inferenceEngine = try AFMKitInference.AFMEngine(model: AnyAFMModel(model))
+        inferenceConstructionError = nil
+    }
+
     /// Construct an engine from a provider registered by an application or package.
     ///
     /// This is the extensible entry point. Adding a provider requires registering a

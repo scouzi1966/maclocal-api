@@ -1,0 +1,106 @@
+import Foundation
+
+/// One transfer's byte counters. Time is monotonic and injected so rate,
+/// resume and pause behavior can be tested without a network or sleeps.
+package struct ModelDownloadDisplay {
+    private var completed: Int64 = 0
+    private var total: Int64 = 0
+    private var samples: [(time: TimeInterval, bytes: Int64)] = []
+    private var lastChange: TimeInterval?
+    private var files: String?
+    private var activeFile: String?
+    private var transport: String?
+
+    package init() {}
+
+    package mutating func update(
+        completed: Int64, total: Int64, now: TimeInterval,
+        completedFiles: Int? = nil, totalFiles: Int? = nil,
+        currentFiles: [String] = [], transports: [String] = []
+    ) {
+        let bytes = max(0, total > 0 ? min(completed, total) : completed)
+        if total != self.total || bytes < self.completed || samples.isEmpty {
+            // The first sample may include gigabytes that were already cached.
+            samples = [(now, bytes)]
+            lastChange = now
+        } else if bytes > self.completed {
+            if let lastChange, now - lastChange >= 5 {
+                samples = [(now, bytes)]
+            } else {
+                samples.append((now, bytes))
+            }
+            lastChange = now
+        }
+        self.completed = bytes
+        self.total = total
+        while samples.count > 2 && samples[1].time <= now - 5 { samples.removeFirst() }
+
+        files = nil
+        if let completedFiles, let totalFiles, totalFiles > 0 {
+            files = "\(completedFiles)/\(totalFiles) files"
+        }
+        activeFile = currentFiles.first.map { path in
+            let name = (path as NSString).lastPathComponent
+            return name.filter { $0.isASCII && !$0.isNewline && $0 >= " " && $0 != "\u{7f}" }
+                + (currentFiles.count > 1 ? " +\(currentFiles.count - 1)" : "")
+        }
+        let names = Set(transports.filter { !$0.isEmpty && $0 != "pending" }).sorted()
+        transport = names.isEmpty ? nil : names.joined(separator: "+")
+    }
+
+    package func line(now: TimeInterval, resuming: Bool, width: Int) -> String {
+        let action = resuming ? "Resuming" : "Downloading"
+        let complete = total > 0 && completed == total
+        var fields = [action]
+        if total > 0, completed > 0 {
+            let percent = 100 * Double(completed) / Double(total)
+            if complete { fields.append("100%") }
+            else if percent < 0.01 { fields.append("<0.01%") }
+            else if percent > 99.99 { fields.append(">99.99%") }
+            else { fields.append(String(format: "%.2f%%", percent)) }
+        }
+        if total > 0 {
+            fields.append("\(Self.bytes(completed))/\(Self.bytes(total))")
+        } else if completed > 0 {
+            fields.append(Self.bytes(completed))
+        }
+        if !complete {
+            if let lastChange, now - lastChange >= 5 {
+                fields.append("no new bytes for \(Self.duration(now - lastChange))")
+            } else if let first = samples.first, let last = samples.last,
+                      last.time - first.time >= 0.5, last.bytes > first.bytes {
+                let rate = Double(last.bytes - first.bytes) / (last.time - first.time)
+                fields.append("\(Self.bytes(Int64(rate)))/s")
+                if total > completed {
+                    fields.append("ETA \(Self.duration(Double(total - completed) / rate))")
+                }
+            } else if completed == 0 {
+                fields.append("waiting for data")
+            }
+        }
+        if let files { fields.append(files) }
+        if let transport { fields.append(transport) }
+        if let activeFile, !activeFile.isEmpty { fields.append(activeFile) }
+        var result = fields.joined(separator: " | ")
+        if result.count > width {
+            result = fields.joined(separator: " ")
+        }
+        return result
+    }
+
+    private static func bytes(_ value: Int64) -> String {
+        for (scale, unit) in [(1_000_000_000, "GB"), (1_000_000, "MB"), (1_000, "KB")] {
+            if value >= scale {
+                return String(format: "%.2f ", Double(value) / Double(scale)) + unit
+            }
+        }
+        return "\(value) B"
+    }
+
+    private static func duration(_ seconds: TimeInterval) -> String {
+        let n = Int(seconds.rounded(.up))
+        if n >= 3600 { return String(format: "%dh%02dm", n / 3600, n % 3600 / 60) }
+        if n >= 60 { return String(format: "%dm%02ds", n / 60, n % 60) }
+        return "\(n)s"
+    }
+}
