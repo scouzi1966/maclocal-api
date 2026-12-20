@@ -23,6 +23,26 @@ fail() {
 "$ROOT_DIR/Scripts/check-afmkit-consumer-boundary.sh"
 "$ROOT_DIR/Scripts/tests/test-foundation-build-gate.sh"
 
+echo "[release-tooling-test] Swift Tree-sitter revision in both dependency graphs"
+"$ROOT_DIR/Scripts/check-tree-sitter-highlighting.sh"
+fixture="$WORK_ROOT/tree-sitter"
+mkdir -p "$fixture/Scripts" "$fixture/Tests/TUIHarness"
+cp "$ROOT_DIR/Scripts/check-tree-sitter-highlighting.sh" "$fixture/Scripts/"
+ln -s "$ROOT_DIR/Sources" "$fixture/Sources"
+for file in Package.swift Package.resolved Tests/TUIHarness/Package.resolved; do
+  cp "$ROOT_DIR/$file" "$fixture/$file"
+done
+"$fixture/Scripts/check-tree-sitter-highlighting.sh"
+for file in Package.swift Package.resolved Tests/TUIHarness/Package.resolved; do
+  sed 's/08ef81eb8620617b55b08868126707ad72bf754f/0000000000000000000000000000000000000000/g' \
+    "$ROOT_DIR/$file" > "$fixture/$file"
+  if "$fixture/Scripts/check-tree-sitter-highlighting.sh" > "$fixture/failure.log" 2>&1; then
+    fail "Tree-sitter accepted a changed revision in $file"
+  fi
+  grep -Fq "in $file" "$fixture/failure.log" || fail "unexpected Tree-sitter failure for $file"
+  cp "$ROOT_DIR/$file" "$fixture/$file"
+done
+
 codeql_workflow="$ROOT_DIR/.github/workflows/codeql-analysis.yml"
 if grep -Eq 'AFMKIT_READ_TOKEN|private-dependency-notice|while AFMKit is private' "$codeql_workflow"; then
   fail "CodeQL still treats the public AFMKit release as a private dependency"

@@ -1,17 +1,16 @@
 # Integrating AFMKit into Vesta
 
-Vesta and maclocal-api consume the same standalone AFMKit checkpoint. Vesta
-imports provider products directly; it does not import maclocal-api's
-`AFMServer`, CLI, WebUI, or release packaging.
+This example uses the same AFMKit version as maclocal-api. Vesta imports
+provider products directly and has no dependency on the AFM server or CLI.
 
 ## Package Dependency
 
-Use the current exact public AFMKit release:
+Pin the public AFMKit package to the version used in [Package.swift](../Package.swift).
 
 ```swift
 .package(
     url: "https://github.com/scouzi1966/AFMKit.git",
-    exact: "0.1.18-rc.3"
+    exact: "0.1.21"
 )
 ```
 
@@ -19,7 +18,7 @@ Production consumers must commit the matching resolved version and revision
 before publication. Do not use a branch or revision requirement for release
 builds.
 
-Select only the products the app target needs:
+Select the products your app target needs.
 
 ```swift
 .product(name: "AFMKitCore", package: "AFMKit")

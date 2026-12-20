@@ -6,8 +6,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/scouzi1966/AFMKit.git",
       "state" : {
-        "revision" : "09570a2eb2cd5958b8a9312f3555bcb9ebc6990f",
-        "version" : "0.1.19"
+        "revision" : "ace7ac0cba10037ab1a0934ac6f450cdf034f595",
+        "version" : "0.1.21"
       }
     },
     {

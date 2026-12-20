@@ -23,7 +23,26 @@ check_digest() {
 }
 
 require_manifest_text '.package(url: "https://github.com/tree-sitter/tree-sitter.git", exact: "0.25.10")'
-require_manifest_text '.package(url: "https://github.com/tree-sitter/swift-tree-sitter.git", exact: "0.25.0")'
+# The former 0.25.0 tag disappeared upstream. Keep both graphs on its original commit.
+python3 - "$ROOT_DIR" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+url = "https://github.com/tree-sitter/swift-tree-sitter.git"
+revision = "08ef81eb8620617b55b08868126707ad72bf754f"
+declaration = f'.package(url: "{url}", revision: "{revision}"),'
+if declaration not in {line.strip() for line in (root / "Package.swift").read_text().splitlines()}:
+    raise SystemExit("tree-sitter integrity: incorrect swift-tree-sitter revision in Package.swift")
+for name in ("Package.resolved", "Tests/TUIHarness/Package.resolved"):
+    pins = json.loads((root / name).read_text())["pins"]
+    matches = [pin for pin in pins if pin["identity"] == "swift-tree-sitter"]
+    if (len(matches) != 1 or matches[0].get("location") != url
+            or matches[0].get("kind") != "remoteSourceControl"
+            or matches[0].get("state") != {"revision": revision}):
+        raise SystemExit(f"tree-sitter integrity: incorrect swift-tree-sitter pin in {name}")
+PY
 
 check_digest 18dae8c8c4f515f28a3dc7ffb5bda259b06013a752921dc411a2fad8ecf78988 Sources/AFMTreeSitterScanners/css_scanner.c
 check_digest b3d3f64284d97bf80749c026862427782cf7ecc0b7dc094e6698ab311c9a42c7 Sources/AFMTreeSitterScanners/javascript_scanner.c
@@ -47,6 +66,7 @@ if [ "$#" -gt 0 ]; then
             exit 1
         fi
     done
+    echo "tree-sitter integrity: pinned sources and linked grammars verified"
+else
+    echo "tree-sitter integrity: pinned sources and lockfiles verified"
 fi
-
-echo "tree-sitter integrity: pinned sources and linked grammars verified"
