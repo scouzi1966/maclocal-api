@@ -66,6 +66,7 @@ if [ "$#" -gt 0 ]; then
             exit 1
         fi
     done
+    echo "tree-sitter integrity: pinned sources and linked grammars verified"
+else
+    echo "tree-sitter integrity: pinned sources and lockfiles verified"
 fi
-
-echo "tree-sitter integrity: pinned sources and linked grammars verified"
