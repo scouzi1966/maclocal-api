@@ -64,10 +64,11 @@ AFM turns an Apple Silicon Mac into a private, OpenAI-compatible AI server. Run 
 Older stable releases are kept as pinned formulae in the Homebrew tap and as version-pinned wheels on PyPI. This is useful for reproducing an issue against a specific build or rolling back without waiting for a new release.
 
 **Homebrew** keeps older stable builds in versioned formulae such as `afm@0.9.19`.
-Run the binary by its full path to keep your current `afm` command unchanged.
+The [0.9.19 formula](https://github.com/scouzi1966/homebrew-afm/blob/main/afm%400.9.19.rb) can coexist with stable AFM.
+Skip linking it and run its binary by the full path to keep your current `afm` command unchanged.
 
 ```bash
-brew install scouzi1966/afm/afm@0.9.19
+brew install --skip-link scouzi1966/afm/afm@0.9.19
 "$(brew --prefix scouzi1966/afm/afm@0.9.19)/bin/afm" --version
 ```
 
@@ -76,17 +77,22 @@ The October 25 formula conflicts with `afm`, `afm-next` and `afm-staging`. Use t
 example below to keep your current Homebrew installation.
 
 **Python** packages for stable and nightly builds both install the `afm` command.
-Use a separate virtual environment for each. To install the previous stable version, run
+These examples create separate virtual environments and call each binary directly.
+To test the previous stable version, run
 
 ```bash
-python -m pip install macafm==0.9.19
+python3 -m venv .venv-afm-0919
+.venv-afm-0919/bin/python -m pip install macafm==0.9.19
+.venv-afm-0919/bin/afm --version
 ```
 
-To reproduce the October 25 nightly, run this in a different environment.
+For the October 25 nightly, use a second environment.
 
 ```bash
-python -m pip install --extra-index-url https://maclocal-ai.pages.dev/afm/wheels/simple/ \
+python3 -m venv .venv-afm-oct25
+.venv-afm-oct25/bin/python -m pip install --extra-index-url https://maclocal-ai.pages.dev/afm/wheels/simple/ \
   macafm-next==0.9.20.dev20261025+54a1548
+.venv-afm-oct25/bin/afm --version
 ```
 
 ## Start in two minutes
