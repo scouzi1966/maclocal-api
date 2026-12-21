@@ -4,7 +4,18 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 ui="$root/vendor/llama.cpp/tools/ui"
 stage="$(mktemp -d "$root/.webui-build.XXXXXXXX")"
-trap 'rm -rf "$stage"' EXIT
+cleanup_stage() {
+    # Finder can recreate .DS_Store while node_modules is being removed
+    # on an external volume. Limit retries to our temporary directory
+    # and let a persistent failure surface on the final attempt.
+    local attempt
+    local -r max_attempts=3
+    for ((attempt = 1; attempt < max_attempts; attempt++)); do
+        rm -rf "$stage" 2>/dev/null && return 0
+    done
+    rm -rf "$stage"
+}
+trap cleanup_stage EXIT
 rsync -a --exclude node_modules --exclude .svelte-kit --exclude dist "$ui/" "$stage/"
 (
     cd "$stage"
