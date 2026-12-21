@@ -417,8 +417,23 @@ Choose `low`, `medium`, `high` or `xhigh`. The template defaults to `xhigh`.
 `--max-tokens` counts reasoning and answer tokens together. Use `low` for a
 short reply. `--no-think` also selects `low` on Muse. Video is unsupported.
 
+Optional speculative decoding uses the
+[official Muse 1.5 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant).
+Download its `config.json` and `model.safetensors` (5.54 GB extra) into a
+separate directory. Set `assistant` to that local directory and `model` to
+the checkpoint above. The M3 Ultra configuration verifies seven proposals
+at a time. Keep ordinary decoding for images, tool calls and sampling.
+
+```bash
+afm mlx -m "$model" --vlm --reasoning-effort low --temperature 0 \
+    --mtp --mtp-model "$assistant" --mtp-depth 7 \
+    -s "Reply with only the name of the capital of Canada."
+```
+
 After building AFM, run the offline CLI, four reasoning levels, streaming,
-image and tool checks with a local copy of this checkpoint.
+image and tool checks with a local copy of this checkpoint. Add
+`--assistant "$assistant"` to check speculative decoding and the fallback
+for images and tools.
 
 ```bash
 python3 Scripts/test-muse-glimmer.py --model /path/to/Muse-Glimmer-1.5-30B-MLX-4bit

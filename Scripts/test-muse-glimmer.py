@@ -164,6 +164,9 @@ def main():
     parser.add_argument(
         "--model", type=Path, required=True, help="Local checkpoint folder"
     )
+    parser.add_argument(
+        "--assistant", type=Path, help="Optional local Muse 1.5 DFlash2 checkpoint folder"
+    )
     args = parser.parse_args()
     if not __debug__:
         parser.error("This test requires Python assertions")
@@ -180,6 +183,11 @@ def main():
         "low",
         "--disable-prefix-caching",
     ]
+    if args.assistant:
+        for name in ("config.json", "model.safetensors"):
+            if not (args.assistant / name).is_file():
+                parser.error(f"Missing assistant file {name}")
+        base.extend(["--mtp", "--mtp-model", str(args.assistant.resolve()), "--mtp-depth", "7"])
     run = subprocess.run(
         base
         + [
@@ -203,8 +211,12 @@ def main():
         port = sock.getsockname()[1]
     url = f"http://127.0.0.1:{port}/v1"
     with tempfile.TemporaryFile() as log:
+        env = os.environ.copy()
+        if args.assistant:
+            env["AFM_MUSE_STATS"] = "1"
         server = subprocess.Popen(
             base + ["--hostname", "127.0.0.1", "--port", str(port)],
+            env=env,
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -229,6 +241,16 @@ def main():
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait()
+        if args.assistant:
+            log.seek(0)
+            # Require actual draft rounds across the four efforts and SSE.
+            # A startup probe may only run one round.
+            requests = [
+                int(line.split(b"rounds=")[1].split()[0])
+                for line in log if b"[Muse DFlash] rounds=" in line
+            ]
+            assert sum(n > 1 for n in requests) >= 5, "Muse silently fell back to ordinary decoding"
+            print("PASS Muse DFlash verification", flush=True)
 
 
 if __name__ == "__main__":

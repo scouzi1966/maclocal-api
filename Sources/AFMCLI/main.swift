@@ -296,10 +296,10 @@ struct MlxCommand: ParsableCommand {
           --gguf-file: Exact repository GGUF path for --mlx-runtime dwarfstar or auto
           --disable-prefix-caching: Disable the radix prefix cache (enabled by default)
           --enable-prefix-caching: Deprecated compatibility option; prefix caching is already enabled by default
-          --mtp: Enable serial MTP self-speculative decoding for compatible Qwen models
+          --mtp: Enable speculative decoding on supported models. Muse 1.5 needs a local assistant and temperature 0.
           --mtp-depth: Maximum MTP draft depth for supported model runtimes
           --qwen-mtp-profile: Select the Qwen Next MTP tuning profile (throughput-v1, throughput-v2 or off)
-          --mtp-model: Override the automatic MTP head with a Hugging Face repo, local directory, or .safetensors file
+          --mtp-model: Override the MTP head with a Hugging Face repo, local directory, or .safetensors file. Muse requires a local assistant directory.
           --dspark-support: DwarfStar DSpark support GGUF for speculative decoding
           --dspark-draft-tokens: Maximum DSpark speculative tokens per cycle (default: 5)
           --dspark-confidence: DSpark confidence-pruning threshold (default: 0.7)
@@ -562,7 +562,7 @@ struct MlxCommand: ParsableCommand {
 
     var enablePrefixCaching: Bool { !disablePrefixCaching }
 
-    @Flag(name: .long, help: "Enable MTP self-speculative decoding. Supported Qwen models use an in-checkpoint or matching external MTP head; concurrent and batch requests may fall back to autoregressive decoding.")
+    @Flag(name: .long, help: "Enable speculative decoding. Qwen can use an embedded or external head. Muse 1.5 needs a local assistant and temperature 0. Unsupported requests use ordinary decoding.")
     var mtp: Bool = false
 
     @Option(name: .long, help: "Maximum number of MTP draft tokens per verification cycle for supported model runtimes. Greater depth can reduce throughput when drafts are rejected; benchmark with your model and workload.")
@@ -571,7 +571,7 @@ struct MlxCommand: ParsableCommand {
     @Option(name: .customLong("qwen-mtp-profile"), help: "Qwen Next MTP tuning profile: throughput-v1, throughput-v2 or off. Overrides AFM_QWEN_MTP_PROFILE; individual tuning overrides remain effective. Use with --mtp.")
     var qwenMTPProfile: QwenMTPCLIProfile?
 
-    @Option(name: .customLong("mtp-model"), help: "Override the automatically selected MTP head with a Hugging Face repo, local directory, or .safetensors file.")
+    @Option(name: .customLong("mtp-model"), help: "Override the MTP head with a Hugging Face repo, local directory, or .safetensors file. Muse requires a local assistant directory.")
     var mtpModel: String?
 
     @Option(name: .customLong("dspark-support"), help: "DwarfStar DSpark support GGUF. Supplying it enables greedy speculative decoding.")
