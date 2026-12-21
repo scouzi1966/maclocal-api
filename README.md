@@ -286,7 +286,7 @@ afm radio -s "Late night in Montreal, mellow swing, warm club acoustics" --bpm 9
 ~~~
 
 You can also pass `--ace-models` directly to either command. For an app that uses only
-AFMKit, see [MusicDemo](https://github.com/scouzi1966/AFMKit/tree/v0.1.22/Examples/MusicDemo).
+AFMKit, see [MusicDemo](https://github.com/scouzi1966/AFMKit/tree/v0.1.23/Examples/MusicDemo).
 
 To use the service instead, unset `AFM_ACE_MUSIC_MODELS` and start the official
 [ACE Music V1 Flash service](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/INSTALL.md)
@@ -417,24 +417,18 @@ Choose `low`, `medium`, `high` or `xhigh`. The template defaults to `xhigh`.
 `--max-tokens` counts reasoning and answer tokens together. Use `low` for a
 short reply. `--no-think` also selects `low` on Muse. Video is unsupported.
 
-Optional speculative decoding requires an AFM build that includes
-[AFMKit #151](https://github.com/scouzi1966/AFMKit/pull/151). AFMKit 0.1.22
-does not support the Muse assistant. For paired development, build from
-this checkout with the provider branch checked out locally.
+Optional speculative decoding requires an AFM build with
+[AFMKit 0.1.23](https://github.com/scouzi1966/AFMKit/releases/tag/v0.1.23)
+or later. Download `config.json` and `model.safetensors` from the
+[official Muse 1.5 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant)
+to a separate folder (5.54 GB extra). Set `assistant` to that local folder.
+This M3 Ultra example uses greedy decoding and verifies seven proposals
+per round. Images, tool calls and sampling use ordinary decoding.
 
 ```bash
-MACLOCAL_AFMKIT_PATH=/path/to/AFMKit Scripts/swiftpm-reliable.sh build -c release --product afm
-```
-
-Use the
-[official Muse 1.5 assistant](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-assistant).
-Download its `config.json` and `model.safetensors` (5.54 GB extra) into a
-separate directory. Set `assistant` to that local directory and `model` to
-the checkpoint above. The M3 Ultra configuration verifies seven proposals
-at a time. Keep ordinary decoding for images, tool calls and sampling.
-
-```bash
-./.build/release/afm mlx -m "$model" --vlm --reasoning-effort low --temperature 0 \
+model=mlx-community/Muse-Glimmer-1.5-30B-MLX-4bit
+assistant=/path/to/Muse-Glimmer-1.5-30B-assistant
+afm mlx -m "$model" --vlm --reasoning-effort low --temperature 0 \
     --mtp --mtp-model "$assistant" --mtp-depth 7 \
     -s "Reply with only the name of the capital of Canada."
 ```
@@ -531,7 +525,7 @@ This maclocal-api consumer package separately defines its application adapters:
 - `AFMServer` — Vapor HTTP layer
 - `afm` — CLI executable
 
-AFM pins [AFMKit v0.1.22](https://github.com/scouzi1966/AFMKit/releases/tag/v0.1.22) by exact SwiftPM version. See
+AFM pins [AFMKit v0.1.23](https://github.com/scouzi1966/AFMKit/releases/tag/v0.1.23) by exact SwiftPM version. See
 [AFMKit URL consumption](docs/afmkit-url-consumption.md) for the dependency and
 publication policy. Release tooling fails closed unless the manifest, lock,
 public tag, and anonymously fetchable revision all agree.
