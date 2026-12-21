@@ -5,6 +5,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -12,7 +13,26 @@ import tempfile
 import time
 import urllib.request
 import zlib
+from contextlib import contextmanager
 from pathlib import Path
+
+DRAFT_DEPTH = 7
+# A CLI startup probe can run a single round before the user prompt.
+MIN_CLI_ROUNDS = 2
+DRAFT_STATS = re.compile(rb"\[Muse DFlash\] rounds=(\d+) accepted=(\d+) output=(\d+)")
+
+
+def verify_path(label, log, assisted, minimum_rounds=1):
+    records = [tuple(map(int, record)) for record in DRAFT_STATS.findall(log)]
+    if assisted:
+        assert any(rounds >= minimum_rounds for rounds, _, _ in records), (
+            f"{label} silently fell back to ordinary decoding"
+        )
+    else:
+        assert not records, f"{label} unexpectedly ran Muse DFlash"
+    for _, accepted, output in records:
+        assert accepted < output, f"{label} counted unissued proposals"
+    print(f"PASS {label} {'DFlash' if assisted else 'ordinary'}", flush=True)
 
 
 def answer(text, expected):
@@ -45,8 +65,9 @@ def sample_image():
     return "data:image/png;base64," + base64.b64encode(png).decode()
 
 
-def check_server(url, model):
-    def chat(messages, **opts):
+def check_server(url, model, log, assisted):
+    @contextmanager
+    def chat(label, messages, *, expect_draft=True, **opts):
         payload = dict(model=model, messages=messages, temperature=0, max_tokens=4096)
         payload.update(opts)
         request = urllib.request.Request(
@@ -54,23 +75,31 @@ def check_server(url, model):
             json.dumps(payload).encode(),
             {"Content-Type": "application/json"},
         )
-        return urllib.request.urlopen(request, timeout=300)
+        # The server writes diagnostics to stderr synchronously. Isolate each
+        # serial request and leave the child's file position untouched.
+        fd = log.fileno()
+        start = os.fstat(fd).st_size
+        with urllib.request.urlopen(request, timeout=300) as response:
+            yield response
+        diagnostics = os.pread(fd, os.fstat(fd).st_size - start, start)
+        verify_path(label, diagnostics, assisted and expect_draft)
 
-    def complete(messages, **opts):
-        with chat(messages, **opts) as response:
+    def complete(label, messages, **opts):
+        with chat(label, messages, **opts) as response:
             choice = json.load(response)["choices"][0]
         assert choice["finish_reason"] != "length", "Truncated completion"
         return choice["message"]
 
     for effort in ("low", "medium", "high", "xhigh"):
         msg = complete(
+            f"HTTP {effort}",
             [dict(role="user", content="Answer with just the capital of Japan.")],
             reasoning_effort=effort,
         )
         answer(msg.get("content") or "", "Tokyo")
-        print("PASS HTTP", effort, flush=True)
 
     with chat(
+        "SSE",
         [
             dict(
                 role="user", content="Reply with just the name of the capital of Italy."
@@ -99,7 +128,6 @@ def check_server(url, model):
         assert done and stops == 1, "Expected one stop and DONE"
         assert reasoning, "Missing reasoning channel"
         answer(visible, "Rome")
-        print("PASS SSE", flush=True)
 
     parts = [
         {"type": "image_url", "image_url": {"url": sample_image()}},
@@ -108,13 +136,12 @@ def check_server(url, model):
             "text": "Name the two colors in this image in order from left to right. Two words only.",
         },
     ]
-    msg = complete([dict(role="user", content=parts)])
+    msg = complete("image", [dict(role="user", content=parts)], expect_draft=False)
     result = msg.get("content") or ""
     answer(result, "blue")
     assert result.lower().index("blue") < result.lower().index("yellow"), (
         "Wrong color order"
     )
-    print("PASS image", flush=True)
 
     tools = [
         {
@@ -136,7 +163,7 @@ def check_server(url, model):
             content="Call get_code once for Toronto. Then reply only with the code returned by the tool.",
         )
     ]
-    message = complete(messages, tools=tools)
+    message = complete("tool call", messages, tools=tools, expect_draft=False)
     calls = message.get("tool_calls") or []
     assert len(calls) == 1, "Expected one tool call"
     call = calls[0]
@@ -150,8 +177,8 @@ def check_server(url, model):
             dict(role="tool", tool_call_id=call["id"], content="T846"),
         ]
     )
-    answer(complete(messages, tools=tools).get("content") or "", "T846")
-    print("PASS tool round trip", flush=True)
+    result = complete("tool result", messages, tools=tools, expect_draft=False)
+    answer(result.get("content") or "", "T846")
 
 
 def main():
@@ -172,7 +199,7 @@ def main():
         parser.error("This test requires Python assertions")
     if not (args.model / "config.json").is_file():
         parser.error("Local model config.json not found")
-    os.environ["HF_HUB_OFFLINE"] = "1"
+    env = dict(os.environ, HF_HUB_OFFLINE="1", AFM_MUSE_STATS="1")
     base = [
         str(args.binary.resolve()),
         "mlx",
@@ -187,7 +214,9 @@ def main():
         for name in ("config.json", "model.safetensors"):
             if not (args.assistant / name).is_file():
                 parser.error(f"Missing assistant file {name}")
-        base.extend(["--mtp", "--mtp-model", str(args.assistant.resolve()), "--mtp-depth", "7"])
+        base.extend(
+            ["--mtp", "--mtp-model", str(args.assistant.resolve()), "--mtp-depth", str(DRAFT_DEPTH)]
+        )
     run = subprocess.run(
         base
         + [
@@ -198,22 +227,20 @@ def main():
             "-s",
             "Reply with only the name of the capital of Canada.",
             "--json",
+            "--verbose",  # Keep diagnostics on stderr and JSON alone on stdout.
         ],
-        text=True,
+        env=env,
         capture_output=True,
         timeout=180,
         check=True,
     )
     answer(json.loads(run.stdout)["choices"][0]["message"]["content"], "Ottawa")
-    print("PASS CLI", flush=True)
+    verify_path("CLI", run.stderr, bool(args.assistant), MIN_CLI_ROUNDS)
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     url = f"http://127.0.0.1:{port}/v1"
     with tempfile.TemporaryFile() as log:
-        env = os.environ.copy()
-        if args.assistant:
-            env["AFM_MUSE_STATS"] = "1"
         server = subprocess.Popen(
             base + ["--hostname", "127.0.0.1", "--port", str(port)],
             env=env,
@@ -233,7 +260,7 @@ def main():
                     time.sleep(1)
             else:
                 raise TimeoutError("Server startup")
-            check_server(url, served)
+            check_server(url, served, log, bool(args.assistant))
         finally:
             server.terminate()
             try:
@@ -241,16 +268,6 @@ def main():
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait()
-        if args.assistant:
-            log.seek(0)
-            # Require actual draft rounds across the four efforts and SSE.
-            # A startup probe may only run one round.
-            requests = [
-                int(line.split(b"rounds=")[1].split()[0])
-                for line in log if b"[Muse DFlash] rounds=" in line
-            ]
-            assert sum(n > 1 for n in requests) >= 5, "Muse silently fell back to ordinary decoding"
-            print("PASS Muse DFlash verification", flush=True)
 
 
 if __name__ == "__main__":
