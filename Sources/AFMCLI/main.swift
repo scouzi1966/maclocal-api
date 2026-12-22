@@ -2587,6 +2587,12 @@ final class MLXLoadReporter: @unchecked Sendable {
                 modelID: AFMModelID(rawValue: runtime.modelID),
                 attachedService: runtime.service)
         } catch {
+            // The runtime can wrap cancellation as a model-loading error.
+            // Keep an explicit shutdown distinct from a failed startup.
+            if Task.isCancelled {
+                finish(success: true, status: "cancelled")
+                throw CancellationError()
+            }
             finish(success: false)
             throw AFMError.loadingFailed(error.localizedDescription)
         }
