@@ -3165,7 +3165,7 @@ public class Server: @unchecked Sendable {
             // Development: Resources folder in current working directory
             "\(cwd)/Resources/webui",
             // Development: llama.cpp submodule UI output
-            "\(cwd)/vendor/llama.cpp/tools/ui/dist",
+            "\(cwd)/vendor/llama.cpp/ui/apps/chat/dist",
             // Legacy llama.cpp builds produced a single compressed entry point.
             "\(cwd)/vendor/llama.cpp/tools/server/public"
         ]

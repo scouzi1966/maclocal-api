@@ -230,7 +230,7 @@ fi
 # ---------------------------------------------------------------------------
 if $DO_WEBUI; then
   log_step "Building llama.cpp webui"
-  WEBUI_DIR="$ROOT_DIR/vendor/llama.cpp/tools/ui"
+  WEBUI_DIR="$ROOT_DIR/vendor/llama.cpp/ui/apps/chat"
   if [ ! -d "$WEBUI_DIR" ]; then
     log_error "webui source not found: $WEBUI_DIR"
     log_error "Did submodules initialize correctly?"

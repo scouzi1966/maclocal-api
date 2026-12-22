@@ -250,22 +250,33 @@ done
 grep -Fq 'rm -rf "$REPO_ROOT/build"' "$ROOT_DIR/Scripts/build-nightly-wheel.sh" || \
   fail "nightly wheel builds do not remove stale setuptools build output"
 
-duplicate_webui="$WORK_ROOT/duplicate-webui"
-mkdir -p "$duplicate_webui/_app/immutable/assets"
-printf '<html></html>' > "$duplicate_webui/index.html"
-printf '{}' > "$duplicate_webui/_app/version.json"
-printf '{}' > "$duplicate_webui/build.json"
-printf '{}' > "$duplicate_webui/manifest.webmanifest"
-printf 'console.log(1);' > "$duplicate_webui/_app/immutable/bundle.one.js"
-printf 'console.log(2);' > "$duplicate_webui/_app/immutable/bundle.two.js"
-printf 'body{}' > "$duplicate_webui/_app/immutable/assets/bundle.css"
-printf 'self.addEventListener("install", () => {});' > "$duplicate_webui/sw.js"
-if "$ROOT_DIR/Scripts/verify-webui.sh" "$duplicate_webui" \
-  >"$WORK_ROOT/duplicate-webui.log" 2>&1; then
-  fail "WebUI verifier accepted multiple generated JavaScript bundles"
+webui="$WORK_ROOT/split-webui"
+immutable="$webui/_app/immutable"
+mkdir -p "$immutable"/{entry,chunks,assets}
+for name in _app/version.json build.json manifest.webmanifest config.json sw.js; do
+  printf '{}' > "$webui/$name"
+done
+printf '<html>' > "$webui/index.html"
+for name in entry/start entry/app entry/payload chunks/lazy; do
+  printf 'export {}' > "$immutable/$name.hash.js"
+  printf '"_app/immutable/%s.hash.js"\n' "$name" >> "$webui/service-worker.js"
+done
+grep '/entry/' "$webui/service-worker.js" >> "$webui/index.html"
+printf '</html>' >> "$webui/index.html"
+printf 'body{}' > "$immutable/assets/app.hash.css"
+printf '"_app/immutable/assets/app.hash.css"' >> "$webui/service-worker.js"
+"$ROOT_DIR/Scripts/verify-webui.sh" "$webui"
+
+cp "$immutable/entry/app.hash.js" "$immutable/entry/app.stale.js"
+if "$ROOT_DIR/Scripts/verify-webui.sh" "$webui" >"$WORK_ROOT/stale-webui.log" 2>&1; then
+  fail "WebUI verifier accepted a stale entry point"
 fi
-grep -Fq 'Expected one WebUI JavaScript bundle, found 2' "$WORK_ROOT/duplicate-webui.log" || \
-  fail "WebUI verifier did not report the duplicate JavaScript bundle count"
+grep -Fq 'app.stale.js' "$WORK_ROOT/stale-webui.log" || fail "Expected stale WebUI entry error"
+rm "$immutable/entry/app.stale.js" "$immutable/chunks/lazy.hash.js"
+if "$ROOT_DIR/Scripts/verify-webui.sh" "$webui" >"$WORK_ROOT/partial-webui.log" 2>&1; then
+  fail "WebUI verifier accepted a missing lazy chunk"
+fi
+grep -Fq 'lazy.hash.js' "$WORK_ROOT/partial-webui.log" || fail "Expected missing WebUI chunk error"
 
 for project in "$ROOT_DIR/pyproject.toml" "$ROOT_DIR/pyproject-next.toml"; do
   grep -Fq '"bin/*/*/*/*/*"' "$project" || \

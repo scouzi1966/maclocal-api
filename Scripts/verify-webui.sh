@@ -15,6 +15,8 @@ required=(
     "index.html"
     "manifest.webmanifest"
     "sw.js"
+    "service-worker.js"
+    "config.json"
     "build.json"
     "_app/version.json"
 )
@@ -26,33 +28,41 @@ for relative in "${required[@]}"; do
     fi
 done
 
-javascript_bundle_count="$(find "$WEBUI_DIR/_app/immutable" -type f -name 'bundle*.js' | wc -l | tr -d '[:space:]')"
-if [[ "$javascript_bundle_count" != "1" ]]; then
-    echo "[ERROR] Expected one WebUI JavaScript bundle, found $javascript_bundle_count" >&2
-    exit 1
-fi
-stylesheet_bundle_count="$(find "$WEBUI_DIR/_app/immutable" -type f -name 'bundle*.css' | wc -l | tr -d '[:space:]')"
-if [[ "$stylesheet_bundle_count" != "1" ]]; then
-    echo "[ERROR] Expected one WebUI stylesheet bundle, found $stylesheet_bundle_count" >&2
-    exit 1
-fi
-workbox_runtime_count="$(find "$WEBUI_DIR" -maxdepth 1 -type f -name 'workbox-*.js' | wc -l | tr -d '[:space:]')"
-if [[ "$workbox_runtime_count" != "1" ]]; then
-    echo "[ERROR] Expected one WebUI service-worker runtime, found $workbox_runtime_count" >&2
-    exit 1
-fi
 if [[ -n "$(find "$WEBUI_DIR" -type l -print -quit)" ]]; then
     echo "[ERROR] WebUI payload must not contain symbolic links" >&2
     exit 1
 fi
 
-if ! awk '
-    BEGIN { IGNORECASE = 1; found = 0 }
-    /<!doctype html|<html/ { found = 1 }
-    END { exit(found ? 0 : 1) }
-' "$WEBUI_DIR/index.html"; then
-    echo "[ERROR] WebUI index.html is not an HTML document" >&2
-    exit 1
-fi
+# Llama Chat now splits its application across entry points and lazy chunks.
+# Its service worker lists the entire immutable asset set, including fonts.
+python3 - "$WEBUI_DIR" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1])
+index = (root / "index.html").read_text()
+worker = (root / "service-worker.js").read_text()
+if not re.search(r"<html\b", index, re.I):
+    sys.exit("[ERROR] WebUI index.html is not an HTML document")
+
+def assets(text):
+    return set(re.findall(r"_app/immutable/[\w./-]+", text))
+
+precache = assets(worker)
+files = {p.relative_to(root).as_posix() for p in (root / "_app/immutable").rglob("*")
+         if p.is_file() and p.stat().st_size and not p.name.startswith(".")}
+missing = (precache | assets(index)) - files
+if missing:
+    sys.exit(f"[ERROR] Missing or empty WebUI asset: {min(missing)}")
+if files - precache:
+    sys.exit(f"[ERROR] Unexpected WebUI asset: {min(files - precache)}")
+for name in ("start", "app", "payload"):
+    entries = list((root / "_app/immutable/entry").glob(f"{name}.*.js"))
+    if len(entries) != 1 or entries[0].relative_to(root).as_posix() not in assets(index):
+        sys.exit(f"[ERROR] Expected one WebUI {name} entry referenced by index.html")
+if not any(path.endswith(".css") for path in precache):
+    sys.exit("[ERROR] Missing WebUI stylesheet")
+PY
 
 echo "[webui] verified: $WEBUI_DIR"
