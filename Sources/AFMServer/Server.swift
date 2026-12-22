@@ -958,15 +958,15 @@ public class Server: @unchecked Sendable {
                 await discovery.refreshIfStale()
                 let discovered = await discovery.allDiscoveredModels()
                 for dm in discovered {
+                    let caps = dm.capabilities
                     models.append(ModelInfo(
                         id: dm.id,
                         object: "model",
                         created: dm.created,
                         owned_by: dm.ownedBy,
-                        loaded: dm.loaded
+                        loaded: dm.loaded,
+                        max_context_length: caps.contextLength
                     ))
-                    // Use cached capabilities if available, otherwise nil (probed lazily via /props)
-                    let caps = await discovery.capabilitiesForModel(dm.id)
                     details.append(ModelDetails(
                         name: "\(dm.id) (\(dm.backendName))",
                         model: dm.id,
@@ -1223,7 +1223,7 @@ public class Server: @unchecked Sendable {
             if !isFoundation, let modelName = modelParam {
                 modelPath = modelName
                 if let discovery = req.application.backendDiscovery {
-                    let caps = await discovery.capabilitiesForModel(modelName)
+                    let caps = await discovery.backendForModel(modelName)?.capabilities ?? .default
                     hasVision = caps.vision
                     nCtx = caps.contextLength ?? 4096
                 } else {

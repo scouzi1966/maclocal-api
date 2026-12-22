@@ -8,7 +8,7 @@ actor BackendDiscoveryService {
     private let selfPort: Int
     private var discoveredBackends: [String: DiscoveredBackend] = [:]
     private var scanTask: Task<Void, Never>?
-    private var capabilitiesCache: [String: ModelCapabilities] = [:]
+    private var scanInProgress = false
     private var lastScanTime: Date = .distantPast
     /// Minimum interval between on-demand rescans triggered by /v1/models requests
     private let staleScanInterval: TimeInterval = 10
@@ -22,12 +22,13 @@ actor BackendDiscoveryService {
     /// Returns after known backends are discovered so the server can start immediately.
     func startPeriodicScanning() async {
         // Phase 1: Probe known backends only (fast — ~3 seconds max)
-        await scanKnownBackends()
+        discoveredBackends = await scanKnownBackends()
+        lastScanTime = Date()
 
         // Phase 2: Port scan + periodic refresh runs in the background
         scanTask = Task { [weak self] in
             // Run initial port scan immediately (in background)
-            await self?.scanOpenPorts()
+            await self?.scanAllBackends(refreshKnown: false)
             // Then periodic full scans
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 30_000_000_000) // 30 seconds
@@ -124,7 +125,7 @@ actor BackendDiscoveryService {
     }
 
     /// Probe only known backends (Ollama, LM Studio, etc.) — fast, ~3 seconds max.
-    private func scanKnownBackends() async {
+    private func scanKnownBackends() async -> [String: DiscoveredBackend] {
         let knownBackends = BackendDefinition.allKnown.filter { $0.defaultPort != selfPort }
 
         var newBackends: [String: DiscoveredBackend] = [:]
@@ -143,19 +144,17 @@ actor BackendDiscoveryService {
             }
         }
 
-        self.discoveredBackends = newBackends
-        lastScanTime = Date()
-
         let modelCount = newBackends.values.reduce(0) { $0 + $1.models.count }
         if modelCount > 0 {
             let names = newBackends.keys.sorted().joined(separator: ", ")
             logger.info("Discovered \(modelCount) model(s) from known backends: \(names)")
         }
+        return newBackends
     }
 
-    /// Scan port ranges for unknown OpenAI-compatible APIs and merge with existing backends.
+    /// Scan port ranges for additional OpenAI-compatible APIs.
     /// Uses lsof to get listening ports first (fast), then filters to allowed ranges.
-    private func scanOpenPorts() async {
+    private func scanOpenPorts() async -> [String: DiscoveredBackend] {
         let knownPorts = Set(BackendDefinition.allKnown.map { $0.defaultPort })
         let blacklisted = BackendDefinition.blacklistedPorts
 
@@ -173,7 +172,7 @@ actor BackendDiscoveryService {
 
         guard !openPorts.isEmpty else {
             logger.info("Port scan complete — no additional OpenAI-compatible APIs found")
-            return
+            return [:]
         }
 
         logger.info("Port scan found \(openPorts.count) listening port(s): \(openPorts.sorted())")
@@ -195,32 +194,23 @@ actor BackendDiscoveryService {
         }
 
         if !newBackends.isEmpty {
-            // Merge with existing discovered backends
-            for (name, backend) in newBackends {
-                discoveredBackends[name] = backend
-            }
-
             let scannedModelCount = newBackends.values.reduce(0) { $0 + $1.models.count }
             let scannedNames = newBackends.keys.sorted().joined(separator: ", ")
             logger.info("Port scan discovered \(scannedModelCount) additional model(s) from: \(scannedNames)")
         }
+        return newBackends
     }
 
-    /// Full rescan: known backends + port scan. Used for periodic refresh.
-    func scanAllBackends() async {
-        let previousModelIds = Set(allDiscoveredModels().map { $0.id })
+    /// Keep the last complete list available to the picker and proxy while probes run.
+    private func scanAllBackends(refreshKnown: Bool = true) async {
+        guard !scanInProgress else { return }
+        scanInProgress = true
+        defer { scanInProgress = false }
 
-        await scanKnownBackends()
-        await scanOpenPorts()
-
+        let known = refreshKnown ? await scanKnownBackends() : discoveredBackends
+        let additional = await scanOpenPorts()
+        discoveredBackends = known.merging(additional) { _, latest in latest }
         lastScanTime = Date()
-
-        // Invalidate capabilities cache for models that disappeared
-        let currentModelIds = Set(allDiscoveredModels().map { $0.id })
-        let removedIds = previousModelIds.subtracting(currentModelIds)
-        for id in removedIds {
-            capabilitiesCache.removeValue(forKey: id)
-        }
     }
 
     /// Fast TCP connect scan to find open ports before doing HTTP probes.
@@ -336,7 +326,7 @@ actor BackendDiscoveryService {
                 lmStudioStates = await fetchLMStudioModelStates(baseURL: definition.baseURL)
             }
 
-            let models = entries.map { entry in
+            var models = entries.map { entry in
                 let displayId = "\(entry.id) · \(definition.name)"
 
                 // Extract capabilities from models array and/or meta
@@ -344,11 +334,6 @@ actor BackendDiscoveryService {
                 let caps = detail?.capabilities ?? []
                 let hasVision = caps.contains("vision") || caps.contains("multimodal")
                 let hasTools = caps.contains("tools")
-                let ctxLength = entry.meta?.n_ctx_train
-
-                // Pre-cache capabilities from /v1/models (may be incomplete for Ollama)
-                let modelCaps = ModelCapabilities(vision: hasVision, tools: hasTools, contextLength: ctxLength)
-                capabilitiesCache[displayId] = modelCaps
 
                 // LM Studio: use state from /api/v0/models; others default to loaded
                 let isLoaded = lmStudioStates.isEmpty || lmStudioStates[entry.id] == "loaded"
@@ -360,7 +345,8 @@ actor BackendDiscoveryService {
                     backendName: definition.name,
                     baseURL: definition.baseURL,
                     created: entry.created ?? Int(Date().timeIntervalSince1970),
-                    loaded: isLoaded
+                    loaded: isLoaded,
+                    capabilities: ModelCapabilities(vision: hasVision, tools: hasTools, contextLength: entry.contextLength)
                 )
             }
 
@@ -368,15 +354,15 @@ actor BackendDiscoveryService {
             // to get accurate vision/tools info that /v1/models doesn't provide
             let needsProbing = definition.name == "Ollama" || definition.name == "LM Studio"
             if needsProbing {
-                for model in models {
-                    let probedCaps = await probeModelCapabilities(model)
-                    // Merge: prefer probed data but keep /v1/models context length if probe didn't find one
-                    let existing = capabilitiesCache[model.id] ?? .default
-                    let mergedCtx = probedCaps.contextLength ?? existing.contextLength
-                    capabilitiesCache[model.id] = ModelCapabilities(
+                // Stage capabilities with their models, so readers keep the complete
+                // previous values until all of the backend probes have finished.
+                for index in models.indices {
+                    let probedCaps = await probeModelCapabilities(models[index])
+                    let existing = models[index].capabilities
+                    models[index].capabilities = ModelCapabilities(
                         vision: probedCaps.vision || existing.vision,
                         tools: probedCaps.tools || existing.tools,
-                        contextLength: mergedCtx
+                        contextLength: probedCaps.contextLength ?? existing.contextLength
                     )
                 }
             }
@@ -393,21 +379,6 @@ actor BackendDiscoveryService {
     }
 
     // MARK: - Model Capability Probing
-
-    /// Get capabilities for a model, probing the backend lazily on first request
-    func capabilitiesForModel(_ displayId: String) async -> ModelCapabilities {
-        if let cached = capabilitiesCache[displayId] {
-            return cached
-        }
-
-        guard let model = backendForModel(displayId) else {
-            return .default
-        }
-
-        let caps = await probeModelCapabilities(model)
-        capabilitiesCache[displayId] = caps
-        return caps
-    }
 
     /// Probe a backend for model-specific capabilities
     private nonisolated func probeModelCapabilities(_ model: DiscoveredModel) async -> ModelCapabilities {

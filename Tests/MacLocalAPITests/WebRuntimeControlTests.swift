@@ -1,8 +1,24 @@
+import struct AFMKit.BackendModelsResponse
 import Foundation
 import XCTest
 @testable import AFMServer
 
 final class WebRuntimeControlTests: XCTestCase {
+    func testWebUIGatewayPreservesAdvertisedContextAndFallsBackToTrainingWindow() throws {
+        let payload = """
+        {"data":[
+            {"id":"afm","max_context_length":1048576},
+            {"id":"configured","max_context_length":32768,"meta":{"n_ctx_train":131072}},
+            {"id":"legacy","meta":{"n_ctx_train":8192}},
+            {"id":"invalid","max_context_length":0,"meta":{"n_ctx_train":4096}},
+            {"id":"unknown","max_context_length":"auto"}
+        ]}
+        """
+        let response = try JSONDecoder().decode(BackendModelsResponse.self, from: Data(payload.utf8))
+        let entries = try XCTUnwrap(response.data)
+        XCTAssertEqual(entries.map { $0.contextLength }, [1_048_576, 32_768, 8192, 4096, nil])
+    }
+
     func testWebUIPlacesStatsOutsideChatAndDoesNotEnableProcessControls() throws {
         let mount = #"<div id="chat">llama.cpp</div>"#
         var html = "<html><head></head><body>\(mount)</body></html>"
