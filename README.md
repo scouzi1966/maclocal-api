@@ -106,6 +106,8 @@ afm mlx -m Qwen3-0.6B-4bit -w
 
 AFM is now listening at `http://127.0.0.1:9999/v1`.
 
+In the WebUI, the line under the message box shows the active backend, supported features and context size. **AFM controls** opens a compact view of server activity, memory, first-token latency and decode speed. **Live stats** opens the detailed counters and histograms. You can pause updates and refresh once without interrupting generation. Press **Esc** or click **Close** to stop polling.
+
 ```bash
 curl http://127.0.0.1:9999/v1/chat/completions \
   -H 'Content-Type: application/json' \

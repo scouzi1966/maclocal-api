@@ -1,7 +1,34 @@
+import Foundation
 import XCTest
 @testable import AFMServer
 
 final class WebRuntimeControlTests: XCTestCase {
+    func testWebUIPlacesStatsOutsideChatAndDoesNotEnableProcessControls() throws {
+        let mount = #"<div id="chat">llama.cpp</div>"#
+        var html = "<html><head></head><body>\(mount)</body></html>"
+        Server.injectWebUI(into: &html)
+
+        let headEnd = try XCTUnwrap(html.range(of: "</head>"))
+        let app = try XCTUnwrap(html.range(of: mount))
+        let bodyEnd = try XCTUnwrap(html.range(of: "</body>"))
+        XCTAssertTrue(html[..<headEnd.lowerBound].contains(".afm-wordmark"))
+        for id in ["afm-console-toggle", "afm-dash-toggle",
+                   "afm-dash", "afm-console", "afm-pause", "afm-refresh"] {
+            let marker = "id=\"\(id)\""
+            XCTAssertEqual(html.components(separatedBy: marker).count, 2, id)
+            XCTAssertTrue(html[app.upperBound..<bodyEnd.lowerBound].contains(marker), id)
+        }
+        XCTAssertFalse(html.contains("/afm/launcher/"))
+        XCTAssertFalse(html.contains("function rebrand("))
+    }
+
+    func testWebUIAcceptsUppercaseClosingTags() {
+        var html = "<HTML><HEAD></HEAD><BODY></BODY></HTML>"
+        Server.injectWebUI(into: &html)
+        XCTAssertTrue(html.contains(#"id="afm-dash-toggle""#))
+        XCTAssertTrue(html.hasSuffix("</BODY></HTML>"))
+    }
+
     func testExplicitModelRoutingSkipsAppleFoundationStartup() {
         XCTAssertTrue(Server.usesAppleFoundationBackend(
             mlxModelID: nil,

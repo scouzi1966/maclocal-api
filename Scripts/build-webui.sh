@@ -36,10 +36,12 @@ rsync -a --exclude node_modules --exclude .svelte-kit --exclude dist "$ui/" "$st
 (
     cd "$stage/apps/chat"
     git apply --no-index "$root/Scripts/patches/webui-chat.patch"
+    cp "$root/Scripts/webui/afm.svg" scripts/
+    cp "$root/Scripts/webui/"*.svelte "$root/Scripts/webui/"*.ts src/lib/
     # Older npm 11 releases otherwise try to add SvelteKit 2 for an optional
     # peer despite the upstream lock selecting SvelteKit 3.
     npm ci --legacy-peer-deps --no-audit --no-fund
-    LLAMA_UI_OUT_DIR=./dist LLAMA_BUILD_NUMBER="$revision" npm run build
+    VITE_PUBLIC_APP_NAME=AFM LLAMA_UI_OUT_DIR=./dist LLAMA_BUILD_NUMBER="$revision" npm run build
 )
 dist="$stage/apps/chat/dist"
 "$root/Scripts/verify-webui.sh" "$dist"
