@@ -15,12 +15,41 @@ import Darwin
 extension TelegramReplyFormat: ExpressibleByArgument {}
 extension QwenMTPCLIProfile: ExpressibleByArgument {}
 
-// Global references for signal handling. Accessed from the C signal handler
-// (a nonisolated context), so these opt out of the main-actor isolation that
-// Swift 6 infers for top-level globals. Signal-handler access is inherently
-// single-threaded with respect to the run loop, so the unsafety is contained.
-nonisolated(unsafe) private var globalServer: Server?
-nonisolated(unsafe) private var shouldKeepRunning = true
+// The command must outlive model unloading. Dispatch handles the signals
+// outside a C signal handler, including signals received during model load.
+private func runServer(_ start: @escaping @Sendable () async throws -> Void) throws {
+    let result = Mutex<Result<Void, Error>?>(nil)
+    let task = Task {
+        do {
+            try await start()
+            result.withLock { $0 = .success(()) }
+        } catch is CancellationError where Task.isCancelled {
+            result.withLock { $0 = .success(()) }
+        } catch {
+            result.withLock { $0 = .failure(error) }
+        }
+    }
+
+    let queue = DispatchQueue(label: "afm.server.shutdown")
+    let sources = [SIGINT, SIGTERM].map { signo -> DispatchSourceSignal in
+        signal(signo, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: signo, queue: queue)
+        source.setEventHandler {
+            guard !task.isCancelled else { return }
+            print("\n🛑 Received shutdown signal, shutting down...")
+            task.cancel()
+        }
+        source.resume()
+        return source
+    }
+    defer { sources.forEach { $0.cancel() } }
+
+    let runLoop = RunLoop.current
+    while true {
+        if let outcome = result.withLock({ $0 }) { return try outcome.get() }
+        _ = runLoop.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1))
+    }
+}
 
 private func runTerminalChat(_ configuration: TerminalChatConfiguration) throws {
     let outputIsolation = try TerminalOutputIsolation()
@@ -50,13 +79,6 @@ private func runTerminalChat(_ configuration: TerminalChatConfiguration) throws 
     }
     group.wait()
     if let error = errorBox.value { throw error }
-}
-
-// Signal handler function
-func handleShutdown(_ signal: Int32) {
-    print("\n🛑 Received shutdown signal, shutting down...")
-    globalServer?.shutdown()
-    shouldKeepRunning = false
 }
 
 struct ServeCommand: ParsableCommand {
@@ -203,35 +225,10 @@ struct ServeCommand: ParsableCommand {
             print("Starting afm server with verbose logging enabled...")
         }
 
-        // Use RunLoop to handle the server lifecycle properly
-        let runLoop = RunLoop.current
-
-        // Set up signal handling for graceful shutdown
-        signal(SIGINT, handleShutdown)
-        signal(SIGTERM, handleShutdown)
-
-        // Capture fatal errors across the task/run-loop boundary. A shutdown
-        // signal alone leaves this empty and remains a successful exit.
-        let serverFailure = Mutex<(any Error)?>(nil)
-        // Start server in async context
-        _ = Task {
-            do {
-                let server = try await Server(port: chosenPort, hostname: hostname, verbose: verbose, veryVerbose: veryVerbose || vv, trace: vv, streamingEnabled: !noStreaming, instructions: instructions, adapter: adapter, temperature: temperature, randomness: randomness, permissiveGuardrails: permissiveGuardrails, stop: stop, webuiEnabled: webui, gatewayEnabled: gateway, prewarmEnabled: prewarmEnabled, telegramConfiguration: telegramConfiguration, defaultGuidedJsonSchema: defaultGuidedJsonSchema, rateLimitRequests: rateLimitRequests, rateLimitWindowSeconds: rateLimitWindow)
-                globalServer = server
-                try await server.start()
-            } catch {
-                serverFailure.withLock { $0 = error }
-                shouldKeepRunning = false
-            }
+        try runServer {
+            let server = try await Server(port: chosenPort, hostname: hostname, verbose: verbose, veryVerbose: veryVerbose || vv, trace: vv, streamingEnabled: !noStreaming, instructions: instructions, adapter: adapter, temperature: temperature, randomness: randomness, permissiveGuardrails: permissiveGuardrails, stop: stop, webuiEnabled: webui, gatewayEnabled: gateway, prewarmEnabled: prewarmEnabled, telegramConfiguration: telegramConfiguration, defaultGuidedJsonSchema: defaultGuidedJsonSchema, rateLimitRequests: rateLimitRequests, rateLimitWindowSeconds: rateLimitWindow)
+            try await server.start()
         }
-
-        // Keep the main thread alive until shutdown
-        while shouldKeepRunning && runLoop.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1)) {
-            // Keep running until shutdown signal
-        }
-
-        if let error = serverFailure.withLock({ $0 }) { throw error }
-        print("Server shutdown complete.")
     }
 }
 
@@ -1111,78 +1108,63 @@ struct MlxCommand: ParsableCommand {
 
         let prewarmEnabled = prewarm.lowercased() != "n" && prewarm.lowercased() != "no" && prewarm != "0"
 
-        let serverFailure = Mutex<(any Error)?>(nil)
-        _ = Task {
-            do {
-                let mlxModel = try await MLXLoadReporter(modelID: selectedModel).load(runtime)
-                // Prewarm MLX Metal kernels (prefill + decode + gated-delta step) so the FIRST
-                // real request doesn't pay the one-time ~0.35s graph/kernel compilation that
-                // otherwise inflates time-to-first-token. Best-effort; never blocks serving.
-                if prewarmEnabled {
-                    let prewarmStart = Date()
-                    do {
-                        try await mlxModel.prewarm()
-                        if verbose {
-                            print("MLX prewarm complete in \(String(format: "%.2f", Date().timeIntervalSince(prewarmStart)))s")
-                        }
-                    } catch {
-                        if verbose { print("MLX prewarm skipped: \(error)") }
+        let templateKwargs = parsedKwargs.isEmpty ? nil : parsedKwargs.mapValues { AnyCodable($0) }
+        try runServer { [defaultGuidedJsonSchema] in
+            let mlxModel = try await MLXLoadReporter(modelID: selectedModel).load(runtime)
+            // Prewarm MLX Metal kernels (prefill + decode + gated-delta step) so the FIRST
+            // real request doesn't pay the one-time ~0.35s graph/kernel compilation that
+            // otherwise inflates time-to-first-token. Best-effort; never blocks serving.
+            if prewarmEnabled {
+                let prewarmStart = Date()
+                do {
+                    try await mlxModel.prewarm()
+                    if verbose {
+                        print("MLX prewarm complete in \(String(format: "%.2f", Date().timeIntervalSince(prewarmStart)))s")
                     }
+                } catch {
+                    if verbose { print("MLX prewarm skipped: \(error)") }
                 }
-                let server = try await Server(
-                    port: chosenPort,
-                    hostname: hostname,
-                    verbose: verbose,
-                    veryVerbose: veryVerbose || vv,
-                    trace: vv,
-                    streamingEnabled: !noStreaming,
-                    instructions: instructions,
-                    adapter: nil,
-                    temperature: temperature,
-                    randomness: nil,
-                    permissiveGuardrails: false,
-                    stop: stop,
-                    webuiEnabled: webui,
-                    gatewayEnabled: false,
-                    prewarmEnabled: false,
-                    telegramConfiguration: telegramConfiguration,
-                    defaultGuidedJsonSchema: defaultGuidedJsonSchema,
-                    defaultChatTemplateKwargs: parsedKwargs.isEmpty
-                        ? nil
-                        : parsedKwargs.mapValues { AnyCodable($0) },
-                    forceDisableThinking: noThink,
-                    mlxModelID: selectedModel,
-                    mlxModel: mlxModel,
-                    mlxRepetitionPenalty: repetitionPenalty,
-                    mlxTopP: topP,
-                    mlxMaxTokens: maxTokens,
-                    mlxRawOutput: raw,
-                    mlxTopK: topK,
-                    mlxMinP: minP,
-                    mlxPresencePenalty: presencePenalty,
-                    mlxSeed: seed,
-                    mlxMaxLogprobs: maxLogprobs,
-                    contextWindow: contextWindow,
-                    rateLimitRequests: rateLimitRequests,
-                    rateLimitWindowSeconds: rateLimitWindow
-                )
-                globalServer = server
-                if !explicitPort && chosenPort != 9999 {
-                    print("MLX API URL: http://\(hostname):\(chosenPort)")
-                }
-                try await server.start()
-            } catch {
-                serverFailure.withLock { $0 = error }
-                shouldKeepRunning = false
             }
+            let server = try await Server(
+                port: chosenPort,
+                hostname: hostname,
+                verbose: verbose,
+                veryVerbose: veryVerbose || vv,
+                trace: vv,
+                streamingEnabled: !noStreaming,
+                instructions: instructions,
+                adapter: nil,
+                temperature: temperature,
+                randomness: nil,
+                permissiveGuardrails: false,
+                stop: stop,
+                webuiEnabled: webui,
+                gatewayEnabled: false,
+                prewarmEnabled: false,
+                telegramConfiguration: telegramConfiguration,
+                defaultGuidedJsonSchema: defaultGuidedJsonSchema,
+                defaultChatTemplateKwargs: templateKwargs,
+                forceDisableThinking: noThink,
+                mlxModelID: selectedModel,
+                mlxModel: mlxModel,
+                mlxRepetitionPenalty: repetitionPenalty,
+                mlxTopP: topP,
+                mlxMaxTokens: maxTokens,
+                mlxRawOutput: raw,
+                mlxTopK: topK,
+                mlxMinP: minP,
+                mlxPresencePenalty: presencePenalty,
+                mlxSeed: seed,
+                mlxMaxLogprobs: maxLogprobs,
+                contextWindow: contextWindow,
+                rateLimitRequests: rateLimitRequests,
+                rateLimitWindowSeconds: rateLimitWindow
+            )
+            if !explicitPort && chosenPort != 9999 {
+                print("MLX API URL: http://\(hostname):\(chosenPort)")
+            }
+            try await server.start()
         }
-
-        let runLoop = RunLoop.current
-        signal(SIGINT, handleShutdown)
-        signal(SIGTERM, handleShutdown)
-        while shouldKeepRunning && runLoop.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1)) {}
-        if let error = serverFailure.withLock({ $0 }) { throw error }
-        print("Server shutdown complete.")
     }
 
     private func resolveRuntimeBackend(model: String) throws -> MLXRuntimeBackend {
@@ -1410,56 +1392,42 @@ struct MlxCommand: ParsableCommand {
         let defaultChatTemplateKwargs = chatTemplateKwargs.isEmpty
             ? nil
             : chatTemplateKwargs.mapValues { AnyCodable($0) }
-        let serverFailure = Mutex<(any Error)?>(nil)
-        _ = Task {
-            do {
-                _ = try await model.load(progress: nil)
-                let server = try await Server(
-                    port: chosenPort,
-                    hostname: hostname,
-                    verbose: verbose,
-                    veryVerbose: veryVerbose || vv,
-                    trace: vv,
-                    streamingEnabled: !noStreaming,
-                    instructions: instructions,
-                    temperature: temperature,
-                    stop: stop,
-                    webuiEnabled: webui,
-                    gatewayEnabled: false,
-                    prewarmEnabled: false,
-                    telegramConfiguration: telegramConfiguration,
-                    defaultGuidedJsonSchema: defaultGuidedJsonSchema,
-                    defaultChatTemplateKwargs: defaultChatTemplateKwargs,
-                    forceDisableThinking: forceDisableThinking,
-                    mlxModelID: modelID,
-                    afmModel: model,
-                    mlxTopP: topP,
-                    mlxMaxTokens: maxTokens,
-                    mlxRawOutput: raw,
-                    mlxTopK: topK,
-                    mlxMinP: minP,
-                    mlxSeed: seed,
-                    mlxMaxLogprobs: maxLogprobs,
-                    contextWindow: 32_768,
-                    rateLimitRequests: rateLimitRequests,
-                    rateLimitWindowSeconds: rateLimitWindow)
-                globalServer = server
-                if !explicitPort && chosenPort != 9999 {
-                    print("DwarfStar API URL: http://\(hostname):\(chosenPort)")
-                }
-                try await server.start()
-            } catch {
-                serverFailure.withLock { $0 = error }
-                shouldKeepRunning = false
+        try runServer {
+            _ = try await model.load(progress: nil)
+            let server = try await Server(
+                port: chosenPort,
+                hostname: hostname,
+                verbose: verbose,
+                veryVerbose: veryVerbose || vv,
+                trace: vv,
+                streamingEnabled: !noStreaming,
+                instructions: instructions,
+                temperature: temperature,
+                stop: stop,
+                webuiEnabled: webui,
+                gatewayEnabled: false,
+                prewarmEnabled: false,
+                telegramConfiguration: telegramConfiguration,
+                defaultGuidedJsonSchema: defaultGuidedJsonSchema,
+                defaultChatTemplateKwargs: defaultChatTemplateKwargs,
+                forceDisableThinking: forceDisableThinking,
+                mlxModelID: modelID,
+                afmModel: model,
+                mlxTopP: topP,
+                mlxMaxTokens: maxTokens,
+                mlxRawOutput: raw,
+                mlxTopK: topK,
+                mlxMinP: minP,
+                mlxSeed: seed,
+                mlxMaxLogprobs: maxLogprobs,
+                contextWindow: 32_768,
+                rateLimitRequests: rateLimitRequests,
+                rateLimitWindowSeconds: rateLimitWindow)
+            if !explicitPort && chosenPort != 9999 {
+                print("DwarfStar API URL: http://\(hostname):\(chosenPort)")
             }
+            try await server.start()
         }
-
-        let runLoop = RunLoop.current
-        signal(SIGINT, handleShutdown)
-        signal(SIGTERM, handleShutdown)
-        while shouldKeepRunning && runLoop.run(mode: .default, before: Date(timeIntervalSinceNow: 0.1)) {}
-        if let error = serverFailure.withLock({ $0 }) { throw error }
-        print("Server shutdown complete.")
     }
 
     private func runSinglePrompt(

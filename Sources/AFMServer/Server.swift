@@ -2920,43 +2920,28 @@ public class Server: @unchecked Sendable {
             }
         }
 
-        // Wait indefinitely (until shutdown is called)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            // Store continuation for later use in shutdown
-            app.storage[ContinuationKey.self] = continuation
-        }
-    }
-    
-    public func shutdown() {
-        print("🛑 Shutting down server...")
+        // A request before the wait is remembered. Cancellation of the
+        // CLI's owner task also ends this wait. Only this task performs
+        // shutdown, and start() cannot return while MLX is still unloading.
+        for await _ in shutdownSignal.stream {}
         telegramBridge?.stop()
         telegramBridge = nil
-
-        // Shutdown the server first
-        Task {
+        await Task {
             _ = await webRuntimeManager.stop()
-            // Stop backend discovery
             if let discovery = app.backendDiscovery {
                 await discovery.stopScanning()
             }
-
             await app.server.shutdown()
+            if let mlxModel { await mlxModel.unload() }
+            if let afmModel { await afmModel.unload() }
+        }.value
+        print("Server shutdown complete")
+    }
 
-            if let mlxModel {
-                await mlxModel.unload()
-            }
-            if let afmModel {
-                await afmModel.unload()
-            }
+    private let shutdownSignal = AsyncStream<Void>.makeStream()
 
-            print("Server shutdown complete")
-
-            // Resume the continuation to exit the wait
-            if let continuation = app.storage[ContinuationKey.self] {
-                continuation.resume()
-                app.storage[ContinuationKey.self] = nil
-            }
-        }
+    public func shutdown() {
+        shutdownSignal.continuation.finish()
     }
 
     /// Find the webui index.html.gz file
