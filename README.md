@@ -106,6 +106,8 @@ afm mlx -m Qwen3-0.6B-4bit -w
 
 AFM is now listening at `http://127.0.0.1:9999/v1`.
 
+In the WebUI, the line under the message box shows the active backend, supported features and context size. **AFM controls** opens a compact view of server activity, memory, first-token latency and decode speed. **Live stats** opens the detailed counters and histograms. You can pause updates and refresh once without interrupting generation. Press **Esc** or click **Close** to stop polling.
+
 ```bash
 curl http://127.0.0.1:9999/v1/chat/completions \
   -H 'Content-Type: application/json' \
@@ -543,6 +545,10 @@ Start with the [AFMKit public API guide](docs/afmkit-public-api.md) and the
 ### Build main with Xcode 27
 
 SwiftPM resolves AFMKit directly from the commit in `Package.resolved`.
+For `afm -w`, run `make webui` in the checkout or use `./build.sh` to build
+both the executable and the UI. The WebUI build uses npm and Node.js 24
+(Node.js 22.18 or later in the 22.x series also works). Homebrew, pip and
+standalone installations include the built UI.
 
 ```bash
 git clone --recurse-submodules https://github.com/scouzi1966/maclocal-api.git

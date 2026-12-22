@@ -71,7 +71,7 @@ METALLIB="$(dirname "$BIN")/AFMKit_AFMKitMLX.bundle/default.metallib"
 test -f "$METALLIB" && echo "Metallib: OK ($(ls -lh "$METALLIB" | awk '{print $5}'))" || echo "WARNING: No metallib found"
 
 # WebUI (MANDATORY)
-test -f Resources/webui/index.html.gz && echo "WebUI: OK" || echo "FATAL: WebUI MISSING — run /build-afm first"
+Scripts/verify-webui.sh Resources/webui
 
 # Info.plist embedded with NSSpeechRecognitionUsageDescription (MANDATORY for macOS 26)
 # Wheel users get a crash on `afm speech` / POST /v1/audio/transcriptions / chat input_audio
@@ -85,45 +85,22 @@ fi
 ```
 
 If binary is missing, **STOP** and tell user to run `/build-afm` first.
-If WebUI is missing, **STOP** — the `-w` flag won't work without it. Run `/build-afm` to rebuild with webui.
+If the WebUI is missing or incomplete, run `make webui` with Node.js 24 and npm.
 If Info.plist check fails, **STOP** — shipping a wheel without the embedded Info.plist means every pip user that calls Speech Recognition gets a SIGABRT on macOS 26. Run `/build-afm` (which now enforces this).
 
 ### Step 4: Stage Assets and Build Wheel
 
-Stage compiled artifacts into `macafm/` for wheel bundling, build, then clean:
+The stable wheel builder recursively stages `Resources/webui` under
+`macafm/share/webui` with the runtime bundles. It verifies the extracted
+assets and launches the installed wheel in an isolated environment.
 
 ```bash
-# Stage binary + metallib
-mkdir -p macafm/bin
-cp "$BIN" macafm/bin/
-if [ -f "$METALLIB" ]; then
-  cp "$METALLIB" macafm/bin/
-fi
-
-# Stage webui (MANDATORY — verified in Step 3)
-mkdir -p macafm/share/webui
-cp Resources/webui/index.html.gz macafm/share/webui/
-
-# Build wheel + sdist
-uv build
-
-# Clean staged assets (never commit binaries to git)
-rm -rf macafm/bin macafm/share
+Scripts/verify-webui.sh Resources/webui
+AFM_RELEASE_BIN="$BIN" Scripts/build-stable-wheel.sh
 ```
 
-Verify the wheel was created and has real content (not an empty 9KB wheel):
-```bash
-ls -lh dist/macafm-*.whl dist/macafm-*.tar.gz
-# Wheel should be ~15-25 MB (contains binary + metallib)
-```
-
-If wheel is under 1 MB, **STOP** — assets were not staged correctly.
-
-**MANDATORY:** Verify wheel contains webui:
-```bash
-unzip -l dist/macafm-*.whl | grep "index.html.gz" && echo "WebUI in wheel: OK" || echo "FATAL: WebUI missing from wheel!"
-```
-If WebUI is missing from the wheel, **STOP**.
+Use the exact wheel path printed by the builder. Keep the staged directories and
+generated packages out of Git.
 
 ### Step 5: Provide Publish Command
 
@@ -131,7 +108,7 @@ Based on the registry choice from Step 1, provide the exact command with the whe
 
 **For TestPyPI:**
 ```
-uv publish --publish-url https://test.pypi.org/legacy/ --token <YOUR_TEST_PYPI_TOKEN> dist/macafm-VERSION*
+uv publish --publish-url https://test.pypi.org/legacy/ --token <YOUR_TEST_PYPI_TOKEN> dist/macafm-VERSION-py3-none-macosx_26_0_arm64.whl
 ```
 
 After publishing, tell user to verify:
@@ -141,7 +118,7 @@ pip install --index-url https://test.pypi.org/simple/ macafm==VERSION
 
 **For PyPI Production:**
 ```
-uv publish --token <YOUR_PYPI_TOKEN> dist/macafm-VERSION*
+uv publish --token <YOUR_PYPI_TOKEN> dist/macafm-VERSION-py3-none-macosx_26_0_arm64.whl
 ```
 
 After publishing, tell user to verify:

@@ -44,7 +44,7 @@ submodule-status:
 # Build the webui from llama.cpp
 webui: submodules
 	@echo "🌐 Building webui..."
-	@if [ ! -d "vendor/llama.cpp/tools/ui" ]; then \
+	@if [ ! -d "vendor/llama.cpp/ui/apps/chat" ]; then \
 		echo "❌ Error: webui source not found. Run 'make submodules' first."; \
 		exit 1; \
 	fi

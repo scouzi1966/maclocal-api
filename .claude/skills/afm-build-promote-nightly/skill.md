@@ -236,40 +236,15 @@ fi
 
 **Step 5d: Build WebUI assets (MANDATORY):**
 
-The WebUI (`-w` flag) is a core feature. Every release MUST include `Resources/webui/index.html.gz`. This asset comes from the llama.cpp submodule and must be built or copied before packaging.
+Use Node.js 24 and npm for the pinned Llama Chat app. `make webui` stages
+`vendor/llama.cpp/ui/apps/chat` with the shared libraries in `ui/lib`, applies
+AFM’s patch and installs the complete build in `Resources/webui`.
 
 ```bash
 cd "$(git rev-parse --show-toplevel)"
-
-# Build webui from llama.cpp submodule
-WEBUI_DIR="vendor/llama.cpp/tools/server/webui"
-WEBUI_PREBUILT="vendor/llama.cpp/tools/server/public/index.html.gz"
-
-if [ -f "$WEBUI_PREBUILT" ]; then
-  # Pre-built webui exists in submodule — copy it
-  mkdir -p Resources/webui
-  cp "$WEBUI_PREBUILT" Resources/webui/index.html.gz
-  echo "WebUI: copied pre-built from llama.cpp submodule"
-elif [ -d "$WEBUI_DIR" ] && command -v node >/dev/null 2>&1; then
-  # Build from source
-  cd "$WEBUI_DIR" && npm install && npm run build && cd "$(git rev-parse --show-toplevel)"
-  mkdir -p Resources/webui
-  cp vendor/llama.cpp/tools/server/public/index.html.gz Resources/webui/index.html.gz
-  echo "WebUI: built from source"
-else
-  echo "FATAL: Cannot build or find WebUI assets."
-  echo "Neither $WEBUI_PREBUILT nor $WEBUI_DIR with Node.js available."
-fi
-
-# MANDATORY CHECK — release MUST have webui
-if [ ! -f "Resources/webui/index.html.gz" ]; then
-  echo "FATAL: Resources/webui/index.html.gz is MISSING. Cannot release without WebUI."
-else
-  echo "WebUI OK: $(ls -lh Resources/webui/index.html.gz | awk '{print $5}')"
-fi
+make webui
+Scripts/verify-webui.sh Resources/webui
 ```
-
-**If `Resources/webui/index.html.gz` does not exist, STOP IMMEDIATELY.** Do NOT proceed with the build. The WebUI is a core feature and every release must include it.
 
 **Step 5e: Build for release:**
 
@@ -402,7 +377,7 @@ mkdir -p "$STAGING"
 cp "$BIN" "$STAGING/"
 
 # Provider resource bundles
-for BUNDLE_NAME in AFMKit_AFMKitMLX.bundle AFMKit_AFMKitDwarfStar.bundle; do
+for BUNDLE_NAME in MacLocalAPI_AFMEvaluationHost.bundle AFMKit_AFMKitMLX.bundle AFMKit_AFMKitDwarfStar.bundle; do
   BUNDLE_DIR="$(dirname "$BIN")/$BUNDLE_NAME"
   test -d "$BUNDLE_DIR"
   cp -r "$BUNDLE_DIR" "$STAGING/"
@@ -410,7 +385,8 @@ done
 
 # WebUI (MANDATORY — verified in Step 5d)
 mkdir -p "$STAGING/Resources/webui"
-cp "Resources/webui/index.html.gz" "$STAGING/Resources/webui/"
+cp -R Resources/webui/. "$STAGING/Resources/webui/"
+Scripts/verify-webui.sh "$STAGING/Resources/webui"
 
 cp README.md "$STAGING/" 2>/dev/null || true
 cp LICENSE "$STAGING/" 2>/dev/null || true
@@ -422,10 +398,7 @@ SHA256=$(shasum -a 256 "$STABLE_TARBALL" | cut -d' ' -f1)
 echo "Tarball: $STABLE_TARBALL ($(du -h "$STABLE_TARBALL" | cut -f1 | xargs))"
 echo "SHA256: $SHA256"
 
-# MANDATORY: Verify tarball contains webui
-if ! tar tzf "$STABLE_TARBALL" | grep -q "index.html.gz"; then
-  echo "FATAL: Tarball does NOT contain WebUI! Aborting."
-fi
+Scripts/verify-release-archive.sh "$STABLE_TARBALL"
 ```
 
 ### Step 7: Return to Original Branch
@@ -662,47 +635,18 @@ Remove all previous bullet points — they are now part of the stable release an
 
 ### Step 12: Build Python Wheel
 
-Stage the freshly built binary (from the stable build in Step 5) into the Python package:
+The stable wheel builder recursively stages `Resources/webui` under
+`macafm/share/webui` with the runtime bundles. It verifies the extracted
+assets and launches the installed wheel in an isolated environment.
 
 ```bash
-cd "$(git rev-parse --show-toplevel)"
-
-BIN=".build/arm64-apple-macosx/release/afm"
-[ -x "$BIN" ] || BIN=".build/release/afm"
-
-mkdir -p macafm/bin macafm/share/webui
-cp "$BIN" macafm/bin/
-
-# Metallib
-METALLIB="$(dirname "$BIN")/AFMKit_AFMKitMLX.bundle/default.metallib"
-if [ -f "$METALLIB" ]; then
-  cp "$METALLIB" macafm/bin/
-fi
-
-# WebUI (MANDATORY — verified in Step 5d)
-cp "Resources/webui/index.html.gz" macafm/share/webui/
-
-# Build wheel
-uv build
-
-# Clean staged assets (never commit binaries)
-rm -rf macafm/bin macafm/share
-
-# Verify wheel size (must be >1MB — contains binary)
-WHEEL=$(ls -1 dist/macafm-${VERSION}*.whl 2>/dev/null | head -1)
-WHEEL_SIZE=$(stat -f%z "$WHEEL" 2>/dev/null || stat -c%s "$WHEEL" 2>/dev/null)
-echo "Wheel: $WHEEL (${WHEEL_SIZE} bytes)"
-if [ "$WHEEL_SIZE" -lt 1000000 ]; then
-  echo "ERROR: Wheel is only ${WHEEL_SIZE} bytes — assets were not staged correctly!"
-fi
-
-# MANDATORY: Verify wheel contains webui
-if ! unzip -l "$WHEEL" | grep -q "index.html.gz"; then
-  echo "FATAL: Wheel does NOT contain WebUI!"
-fi
+Scripts/verify-webui.sh Resources/webui
+BIN="$(Scripts/find-afm-binary.sh release)"
+AFM_RELEASE_BIN="$BIN" Scripts/build-stable-wheel.sh --version "$VERSION"
 ```
 
-**If wheel is under 1 MB or missing WebUI, STOP.** Do not provide the publish command.
+Use the exact wheel path printed by the builder. Keep the staged directories and
+generated packages out of Git.
 
 ### Step 12b: User Clean-Slate Installation Testing (MANDATORY)
 

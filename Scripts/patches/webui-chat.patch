@@ -1,54 +1,12 @@
---- a/src/lib/components/app/chat/ChatForm/ChatForm.svelte
-+++ b/src/lib/components/app/chat/ChatForm/ChatForm.svelte
-@@ -622,6 +622,7 @@
- 			<ChatFormActions
- 				bind:this={chatFormActionsRef}
- 				canSend={canSubmit}
-+				{canSubmit}
- 				class="px-3"
- 				{disabled}
- 				{isLoading}
---- a/src/lib/stores/chat/index.svelte.ts
-+++ b/src/lib/stores/chat/index.svelte.ts
-@@ -795,7 +795,12 @@
- 		const streamStateForStop = this.chatStreamingStates.get(convId);
- 		const modelForStop = streamStateForStop?.model ?? ChatService.getStreamState(convId)?.model;
- 
--		void ChatService.cancelServerStream(convId, modelForStop);
-+		// Give AFM a chance to cancel inference before the HTTP connection closes.
-+		// A non-responsive server must not prevent local Stop from working.
-+		await Promise.race([
-+			ChatService.cancelServerStream(convId, modelForStop),
-+			new Promise<void>((resolve) => setTimeout(resolve, 750))
-+		]);
- 		// an explicit stop leaves nothing to resume and kills a pending resume retry
- 		ChatService.clearStreamState(convId);
- 		this.streams.cancelResumeRetry(convId);
---- a/src/lib/stores/tools.svelte.ts
-+++ b/src/lib/stores/tools.svelte.ts
-@@ -432,6 +432,10 @@
- 	 */
- 	async resolveServerHome(): Promise<string | null> {
- 		if (this._serverHome !== undefined) return this._serverHome;
-+		// AFM does not offer filesystem tools. Only probe a server advertising one.
-+		if (!this._serverTools.some((t) => t.function.name === BuiltInTool.SERVER_FILE_GLOB_SEARCH)) {
-+			return null;
-+		}
- 
- 		try {
- 			const res = await ToolsService.executeToolRaw(BuiltInTool.SERVER_FILE_GLOB_SEARCH, {
 --- a/src/lib/services/chat.service.ts
 +++ b/src/lib/services/chat.service.ts
-@@ -33,6 +33,7 @@
+@@ -35,4 +35,5 @@
  	StreamConnectionState
- } from '$lib/enums';
- import { modelsStore } from '$lib/stores/models/index.svelte';
-+import { serverStore } from '$lib/stores/server.svelte';
- import { settingsStore } from '$lib/stores/settings/index.svelte';
- import type { DatabaseMessageExtraMcpPrompt, DatabaseMessageExtraMcpResource } from '$lib/types';
+ } from '#lib/enums/index.ts';
++import { serverStore } from '#lib/stores/llama-server.svelte.ts';
+ import { modelsStore } from '#lib/stores/models/index.svelte.ts';
  import type {
-@@ -61,6 +62,9 @@
- }
+@@ -81,4 +82,7 @@
  
  export class ChatService {
 +	// One ephemeral cancellation key per running turn. Never persist it or put it in a URL.
@@ -56,9 +14,7 @@
 +
  	// Per-chunk localStorage writes are throttled to at most one per
  	// conversation per interval (saveStreamStateThrottled). The resume offset
- 	// only needs to be roughly current: on resume the server retransmits from
-@@ -109,8 +113,10 @@
- 		try {
+@@ -131,6 +135,8 @@
  			const id = streamIdentity(conversationId, model);
  
 +			const key = ChatService.stopKeys.get(id);
@@ -68,9 +24,7 @@
 +				headers: { ...getAuthHeaders(), 'X-AFM-Stream-Key': key },
  				method: 'DELETE'
  			});
- 		} catch (e) {
-@@ -1127,6 +1133,9 @@
- 		// Include model in request if provided (required in ROUTER mode)
+@@ -1254,4 +1260,7 @@
  		if (options.model) {
  			requestBody.model = options.model;
 +		} else if (serverStore.isModelMode && serverStore.props?.model_path) {
@@ -78,17 +32,13 @@
 +			requestBody.model = serverStore.props.model_path;
  		}
  
- 		requestBody.reasoning_format = disableReasoningParsing
-@@ -1217,6 +1226,7 @@
- 			}
+@@ -1345,4 +1354,5 @@
  		}
  
 +		let pending: { id: string; key: string } | undefined;
  		try {
  			const headers: Record<string, string> = { ...getJsonHeaders() };
- 
-@@ -1224,7 +1234,13 @@
- 			// server side replay buffer and powers discoverActiveStream on tab reopen. with an explicit
+@@ -1352,5 +1362,11 @@
  			// model the ::model suffix keeps the per model session distinct
  			if (stream && conversationId) {
 -				headers[HEADERS.X_CONVERSATION_ID_HEADER] = streamIdentity(conversationId, options.model);
@@ -101,9 +51,7 @@
 +				headers['X-AFM-Stream-Key'] = key;
  				// persist the pending stream before the fetch: a reload during the model load or
  				// the prompt processing must still find its way back to the session once it exists
- 				ChatService.saveStreamState(conversationId, 0, options.model ?? null);
-@@ -1315,5 +1331,9 @@
- 			}
+@@ -1443,4 +1459,8 @@
  
  			throw userFriendlyError;
 +		} finally {
@@ -112,3 +60,247 @@
 +			}
  		}
  	}
+--- a/src/lib/stores/chat/index.svelte.ts
++++ b/src/lib/stores/chat/index.svelte.ts
+@@ -982,5 +982,10 @@
+ 		const modelForStop = streamStateForStop?.model ?? ChatService.getStreamState(convId)?.model;
+ 
+-		void ChatService.cancelServerStream(convId, modelForStop);
++		// Give AFM a chance to cancel inference before the HTTP connection closes.
++		// A non-responsive server must not prevent local Stop from working.
++		await Promise.race([
++			ChatService.cancelServerStream(convId, modelForStop),
++			new Promise<void>((resolve) => setTimeout(resolve, 750))
++		]);
+ 		// an explicit stop leaves nothing to resume and kills a pending resume retry
+ 		ChatService.clearStreamState(convId);
+--- a/src/lib/stores/tools.svelte.ts
++++ b/src/lib/stores/tools.svelte.ts
+@@ -432,5 +432,10 @@
+ 
+ 		// without the server's tools there is none to ask
+-		if (!agentMode.fromServer) return Promise.resolve(null);
++		if (
++			!agentMode.fromServer ||
++			!this._serverTools.some((t) => t.function.name === BuiltInTool.SERVER_FILE_GLOB_SEARCH)
++		) {
++			return Promise.resolve(null);
++		}
+ 
+ 		// callers at the same time (a send, the pickers) share one request
+--- a/src/service-worker/index.ts
++++ b/src/service-worker/index.ts
+@@ -4,9 +4,10 @@
+ import { self } from '$app/service-worker';
+ 
+-const CACHE = `llama-ui-${version}`;
++const CACHE_PREFIX = 'afm-webui-';
++const CACHE = `${CACHE_PREFIX}${version}`;
+ // sw.js is the legacy worker path; it must always come from the network, as must config.json,
+ // which a host may change between two loads of the same build
+ const PRECACHE = [
+-	'./',
++	// AFM injects the active backend into the HTML on each server launch.
+ 	'manifest.webmanifest',
+ 	'_app/version.json',
+@@ -31,5 +32,9 @@
+ 			.keys()
+ 			.then((keys) =>
+-				Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))
++				Promise.all(
++					keys
++						.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE)
++						.map((key) => caches.delete(key))
++				)
+ 			)
+ 	);
+--- a/static/sw.js
++++ b/static/sw.js
+@@ -6,5 +6,15 @@
+ 		(async () => {
+ 			await self.registration.unregister();
+-			for (const key of await caches.keys()) await caches.delete(key);
++			// A different app may have used the same loopback port. Only retire
++			// the prior Workbox precache when the stored page belongs to AFM.
++			const scope = self.registration.scope;
++			const legacy = `workbox-precache-v2-${scope}`;
++			if (await caches.has(legacy)) {
++				const cache = await caches.open(legacy);
++				const page = await cache.match(scope, { ignoreSearch: true });
++				if (page && (await page.text()).includes('id="afm-dash-toggle"')) {
++					await caches.delete(legacy);
++				}
++			}
+ 			for (const c of await self.clients.matchAll({ type: 'window' })) c.navigate(c.url);
+ 		})()
+--- a/scripts/brand-favicons.ts
++++ b/scripts/brand-favicons.ts
+@@ -9,12 +9,12 @@
+ const require = createRequire(import.meta.url);
+ 
+-/** The web favicons llama-brand draws for the UI, optically centred, keyed by the file they become. */
++/** The same AFM mark supplies the sidebar, browser icons and installed app. */
+ export const BRAND_FAVICONS = {
+-	[FAVICON_PATHS.SVG_DARK]: '@ggml-org/llama-brand/logo/svg/app/web/favicon-dark.svg',
+-	[FAVICON_PATHS.SVG_LIGHT]: '@ggml-org/llama-brand/logo/svg/app/web/favicon.svg'
++	[FAVICON_PATHS.SVG_DARK]: './afm.svg',
++	[FAVICON_PATHS.SVG_LIGHT]: './afm.svg'
+ } as const;
+ 
+ /**
+- * Copy llama-brand's light and dark favicons into the static directory, where
++ * Copy the AFM favicons into the static directory, where
+  * they are served as they are and feed the PWA asset generator.
+  */
+--- a/src/lib/constants/pwa.constants.ts
++++ b/src/lib/constants/pwa.constants.ts
+@@ -64,5 +64,5 @@
+ export const PWA_MANIFEST = {
+ 	background_color: THEME_COLORS.BACKGROUND_LIGHT,
+-	description: 'Local AI chat interface powered by llama.cpp',
++	description: 'Local chat with AFM on Apple Silicon',
+ 	display: 'standalone' as const,
+ 	// Chromium desktop installs give the page the title bar; others fall back to display
+--- a/src/lib/components/app/navigation/SidebarNavigation/SidebarNavigationHeader.svelte
++++ b/src/lib/components/app/navigation/SidebarNavigation/SidebarNavigationHeader.svelte
+@@ -1,5 +1,6 @@
+ <script lang="ts">
+ 	import { PanelLeftClose, PanelLeftOpen, Search } from '@lucide/svelte';
+-	import { ActionIcon, Logo } from '#lib/components/app/index.ts';
++	import Logo from '#lib/AFMLogo.svelte';
++	import { ActionIcon } from '#lib/components/app/index.ts';
+ 	import {
+ 		KEY_GAP_REACH_CLASS,
+@@ -22,6 +23,5 @@
+ 	let { isLogoToggle, isOnMobile, onSearch, onToggle }: Props = $props();
+ 
+-	// the logo mark is drawn a size down; the toggle's icon takes the size of the icons under it
+-	const LOGO_SIZE_CLASS = 'size-4.5 md:size-3.5';
++	const LOGO_SIZE_CLASS = 'size-7';
+ 	const TOGGLE_ICON_SIZE_CLASS = 'size-4.5 md:size-icon-md';
+ 
+--- a/src/lib/components/app/chat/ChatScreen/ChatScreenGreeting.svelte
++++ b/src/lib/components/app/chat/ChatScreen/ChatScreenGreeting.svelte
+@@ -1,3 +1,4 @@
+ <script lang="ts">
++	import AFMModelInfo from '#lib/AFMModelInfo.svelte';
+ 	import { CHAT_FORM_RESIZE_MS } from '#lib/constants/index.ts';
+ 	import { serverStore } from '#lib/stores/index.ts';
+@@ -35,5 +36,5 @@
+ >
+ 	<div>
+-		<h1 class="mb-2 text-heading tracking-tight md:text-display">Hello there</h1>
++		<AFMModelInfo welcome />
+ 
+ 		<p class="text-muted-foreground md:text-title md:font-normal">
+--- a/src/lib/components/app/chat/ChatForm/ChatForm.svelte
++++ b/src/lib/components/app/chat/ChatForm/ChatForm.svelte
+@@ -1,3 +1,4 @@
+ <script lang="ts">
++	import AFMModelInfo from '#lib/AFMModelInfo.svelte';
+ 	import ContextGaugeDrawer from './ChatFormContextGauge/ContextGaugeDrawer.svelte';
+ 	import { VoiceSpokenText } from '@ggml-org/llama-ui/voice';
+@@ -1292,4 +1293,7 @@
+ 		</div>
+ 	{/if}
++	{#if expandable && !isExpanded}
++		<AFMModelInfo />
++	{/if}
+ </form>
+ 
+--- a/src/lib/stores/models/index.svelte.ts
++++ b/src/lib/stores/models/index.svelte.ts
+@@ -275,5 +275,7 @@
+ 
+ 		// Try a loaded model first
+-		const loadedModel = availableModels.find((m) => this.isModelLoaded(m.model));
++		const loadedModel =
++			availableModels.find((m) => m.model === 'foundation' && this.isModelLoaded(m.model)) ??
++			availableModels.find((m) => this.isModelLoaded(m.model));
+ 
+ 		if (loadedModel) {
+--- a/src/lib/components/app/chat/ChatForm/ChatFormInput/ChatFormInput.svelte
++++ b/src/lib/components/app/chat/ChatForm/ChatFormInput/ChatFormInput.svelte
+@@ -1,4 +1,5 @@
+ <script lang="ts">
++	import { observeLayout } from '#lib/observeLayout.ts';
+ 	import { fileMentionWidgets } from './mention-badge-widget';
+ 	import { EditorView } from '@codemirror/view';
+ 	import { MarkdownEditor } from '#lib/components/app/index.ts';
+@@ -53,11 +54,9 @@
+ 
+ 		if (!content) return;
+ 
+-		const observer = new ResizeObserver(() => (contentHeight = content.offsetHeight));
+-
+-		observer.observe(content);
+-
+-		return () => observer.disconnect();
++		return observeLayout([content], () => {
++			contentHeight = content.offsetHeight;
++		});
+ 	});
+ 
+ 	// The form gets the keys and pastes first: whatever it handles (submit, pickers,
+--- a/src/lib/components/app/chat/ChatMessages/ChatMessage/ChatMessageAssistant/ChatMessageAssistant.svelte
++++ b/src/lib/components/app/chat/ChatMessages/ChatMessage/ChatMessageAssistant/ChatMessageAssistant.svelte
+@@ -1,4 +1,5 @@
+ <script lang="ts">
++	import { observeLayout } from '#lib/observeLayout.ts';
+ 	import {
+ 		ChatMessageActionIcons,
+ 		ChatMessageAgentTrace,
+@@ -143,17 +144,10 @@
+ 
+ 		updateHeight();
+ 
+-		const resizeObserver = new ResizeObserver(updateHeight);
+-
+-		resizeObserver.observe(userMessageEl);
+-
+-		if (leadingRowsAreSynthetic) {
+-			for (const row of leadingRows) resizeObserver.observe(row);
+-		}
+-
+-		return () => {
+-			resizeObserver.disconnect();
+-		};
++		return observeLayout(
++			leadingRowsAreSynthetic ? [userMessageEl, ...leadingRows] : [userMessageEl],
++			updateHeight
++		);
+ 	});
+ 
+ 	$effect(() => {
+--- a/src/lib/components/app/chat/ChatMessages/ChatMessage/ChatMessageUser/ChatMessageUserBubble.svelte
++++ b/src/lib/components/app/chat/ChatMessages/ChatMessage/ChatMessageUser/ChatMessageUserBubble.svelte
+@@ -1,4 +1,5 @@
+ <script lang="ts">
++	import { observeLayout } from '#lib/observeLayout.ts';
+ 	import { Card } from '@ggml-org/llama-ui/ui/card';
+ 	import { ChatAttachmentsList, MarkdownContent, MentionText } from '#lib/components/app/index.ts';
+ 	import type { DatabaseMessageExtra } from '#lib/types/database.js';
+@@ -33,19 +34,10 @@
+ 			return;
+ 		}
+ 
+-		const resizeObserver = new ResizeObserver((entries) => {
+-			for (const entry of entries) {
+-				const element = entry.target as HTMLElement;
+-				const estimatedSingleLineHeight = 24; // Typical line height for text-md
+-
+-				isMultiline = element.offsetHeight > estimatedSingleLineHeight * 1.5;
+-			}
++		const element = messageElement;
++		return observeLayout([element], () => {
++			const estimatedSingleLineHeight = 24;
++			isMultiline = element.offsetHeight > estimatedSingleLineHeight * 1.5;
+ 		});
+-
+-		resizeObserver.observe(messageElement);
+-
+-		return () => {
+-			resizeObserver.disconnect();
+-		};
+ 	});
+ </script>

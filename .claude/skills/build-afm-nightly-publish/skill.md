@@ -36,7 +36,7 @@ sw_vers -productVersion     # must be 26.0+
 xcode-select -p             # must point to Xcode.app
 swift --version             # Swift 5.9+
 git --version
-node --version              # Node 18+
+node --version              # Node.js 24 recommended
 npm --version
 
 # Promptfoo (required for agentic eval suite)
@@ -230,7 +230,7 @@ test -f "$METALLIB" && echo "OK: metallib $(du -h "$METALLIB" | cut -f1)" || ech
 #### Check 6: WebUI assets present
 
 ```bash
-test -f "Resources/webui/index.html.gz" && echo "OK: webui assets" || echo "FAIL: webui missing"
+Scripts/verify-webui.sh Resources/webui
 ```
 
 **Why this matters:** The llama.cpp web UI is served at `/` — without it, browser access shows nothing.

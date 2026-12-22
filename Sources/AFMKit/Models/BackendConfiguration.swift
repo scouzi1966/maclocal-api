@@ -46,7 +46,9 @@ public struct DiscoveredModel: Sendable {
     public let baseURL: String
     public let created: Int
     public let loaded: Bool
-    public init(id: String, originalId: String, ownedBy: String, backendName: String, baseURL: String, created: Int, loaded: Bool) {
+    public var capabilities: ModelCapabilities
+    public init(id: String, originalId: String, ownedBy: String, backendName: String, baseURL: String,
+                created: Int, loaded: Bool, capabilities: ModelCapabilities = .default) {
         self.id = id
         self.originalId = originalId
         self.ownedBy = ownedBy
@@ -54,6 +56,7 @@ public struct DiscoveredModel: Sendable {
         self.baseURL = baseURL
         self.created = created
         self.loaded = loaded
+        self.capabilities = capabilities
     }
 }
 
@@ -79,11 +82,32 @@ public struct BackendModelsResponse: Decodable, Sendable {
         public let owned_by: String?
         public let created: Int?
         public let meta: BackendModelMeta?
-        public init(id: String, owned_by: String?, created: Int?, meta: BackendModelMeta?) {
+        public let contextLength: Int?
+
+        public init(id: String, owned_by: String?, created: Int?, meta: BackendModelMeta?, maxContextLength: Int? = nil) {
             self.id = id
             self.owned_by = owned_by
             self.created = created
             self.meta = meta
+            // AFM advertises the configured window. Older llama.cpp servers
+            // may only supply the training context in the model metadata.
+            self.contextLength = [maxContextLength, meta?.n_ctx_train].compactMap { $0 }.first { $0 > 0 }
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, owned_by, created, meta, max_context_length
+        }
+
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(
+                id: try values.decode(String.self, forKey: .id),
+                owned_by: try values.decodeIfPresent(String.self, forKey: .owned_by),
+                created: try values.decodeIfPresent(Int.self, forKey: .created),
+                meta: try values.decodeIfPresent(BackendModelMeta.self, forKey: .meta),
+                // An unsupported optional extension must not hide a backend's entire model list.
+                maxContextLength: try? values.decode(Int.self, forKey: .max_context_length)
+            )
         }
     }
 

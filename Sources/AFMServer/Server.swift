@@ -958,15 +958,15 @@ public class Server: @unchecked Sendable {
                 await discovery.refreshIfStale()
                 let discovered = await discovery.allDiscoveredModels()
                 for dm in discovered {
+                    let caps = dm.capabilities
                     models.append(ModelInfo(
                         id: dm.id,
                         object: "model",
                         created: dm.created,
                         owned_by: dm.ownedBy,
-                        loaded: dm.loaded
+                        loaded: dm.loaded,
+                        max_context_length: caps.contextLength
                     ))
-                    // Use cached capabilities if available, otherwise nil (probed lazily via /props)
-                    let caps = await discovery.capabilitiesForModel(dm.id)
                     details.append(ModelDetails(
                         name: "\(dm.id) (\(dm.backendName))",
                         model: dm.id,
@@ -1185,7 +1185,7 @@ public class Server: @unchecked Sendable {
                 let loadedDescriptor = mlxChatService?.loadedModelDescriptor(model: mlxModelID)
                 return PropsResponse(
                     default_generation_settings: DefaultGenerationSettings(
-                        n_ctx: 8192,
+                        n_ctx: self.contextWindow ?? 8192,
                         params: GenerationParams(
                             n_predict: -1,
                             temperature: self.temperature ?? 0.8,
@@ -1223,7 +1223,7 @@ public class Server: @unchecked Sendable {
             if !isFoundation, let modelName = modelParam {
                 modelPath = modelName
                 if let discovery = req.application.backendDiscovery {
-                    let caps = await discovery.capabilitiesForModel(modelName)
+                    let caps = await discovery.backendForModel(modelName)?.capabilities ?? .default
                     hasVision = caps.vision
                     nCtx = caps.contextLength ?? 4096
                 } else {
@@ -1277,15 +1277,18 @@ public class Server: @unchecked Sendable {
         }
     }
 
-    /// Custom CSS/JS to inject into webui (branding + auto-select default model + /metrics dashboard)
-    private var customCSS: String {
-        Self.customCSSTemplate.replacingOccurrences(of: "/*_IS_MLX_PLACEHOLDER*/false", with: mlxModelID != nil ? "true" : "false")
-            .replacingOccurrences(of: "/*_IS_ROUTER*/false", with: gatewayEnabled ? "true" : "false")
-        + Self.dashboardTemplate
+    /// The staged chat renders the brand and active model from its own stores.
+    /// Keep AFM controls outside the app's mount point and out of the document head.
+    static func injectWebUI(into html: inout String) {
+        guard let head = html.range(of: "</head>", options: .caseInsensitive) else { return }
+        html.insert(contentsOf: customCSSTemplate, at: head.lowerBound)
+        let bodyEnd = html.range(of: "</body>", options: [.caseInsensitive, .backwards])
+        html.insert(contentsOf: dashboardTemplate, at: bodyEnd?.lowerBound ?? html.endIndex)
     }
+
     private static let customCSSTemplate = """
     <style>
-    /* AFM WebUI prototype: presentation-only skin over the stock llama.cpp app. */
+    /* AFM appearance on top of the bundled chat. */
     :root {
       --afm-canvas: #f4f6f8;
       --afm-canvas-accent: rgba(255, 143, 31, 0.10);
@@ -1334,9 +1337,6 @@ public class Server: @unchecked Sendable {
       --primary: oklch(0.72 0.16 48);
       --ring: oklch(0.72 0.16 48);
     }
-
-    /* Hide page until branding + model selection complete */
-    /* Keep chat visible while the router discovers remote models. */
 
     body {
       color: var(--afm-ink);
@@ -1418,25 +1418,31 @@ public class Server: @unchecked Sendable {
       background:
         linear-gradient(180deg, color-mix(in srgb, var(--afm-panel-solid) 36%, transparent), transparent 10rem);
     }
-    main[aria-label*="Welcome"] h1 {
-      color: var(--afm-ink);
-      font-size: clamp(2rem, 4vw, 3.25rem) !important;
-      font-weight: 780 !important;
-      letter-spacing: -0.055em !important;
+    .afm-wordmark {
+      margin: 0; color: var(--afm-ink); font-weight: 820;
+      font-size: clamp(2.4rem, 5vw, 3.6rem); line-height: 1.05; letter-spacing: -.055em;
     }
-    main[aria-label*="Welcome"] .afm-sub {
-      color: var(--afm-muted) !important;
-      font-size: 0.72rem !important;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
+    .afm-sub {
+      color: var(--afm-muted); font-size: 11px; font-weight: 600;
+      margin: 5px 0 10px; letter-spacing: .09em; text-transform: uppercase;
     }
-    main[aria-label*="Welcome"] .afm-ai-badge {
-      justify-content: center;
-      font-size: 0.78rem !important;
+    .afm-ai-badge {
+      display: inline-flex; align-items: center; gap: 6px; margin-bottom: 12px;
+      font-weight: 680; font-size: 14px; color: var(--afm-ink);
     }
-    main[aria-label*="Welcome"] p {
-      color: var(--afm-muted);
-      font-size: 1rem !important;
+    .afm-ai-badge.apple::before {
+      content: ""; width: 18px; height: 18px;
+      background: center / contain no-repeat url("data:image/png;base64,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");
+    }
+    .afm-ai-badge.mlx::before { content: "⚡"; background: none; line-height: 18px; }
+    #afm-model-info {
+      text-align: center; font-size: 12px; line-height: 18px; margin-top: 8px;
+      color: var(--afm-muted); text-wrap: balance; overflow-wrap: anywhere;
+    }
+    @media (max-height: 520px) {
+      .afm-sub, .afm-wordmark ~ p { display: none; }
+      .afm-wordmark { font-size: 1.6rem; }
+      .afm-ai-badge { margin-bottom: 4px; }
     }
     [role="main"] > div > [class*="max-w-[48rem]"],
     [role="main"] [class*="max-w-[48rem]"] {
@@ -1446,7 +1452,7 @@ public class Server: @unchecked Sendable {
     /* Composer: prominent enough to anchor the page, but still the stock working form. */
     .conversation-chat-form {
       padding: 16px 20px 20px !important;
-      background: linear-gradient(180deg, transparent, var(--afm-panel-solid) 34%);
+      background: transparent;
     }
     [data-slot="input-area"] {
       border: 1px solid var(--afm-line-strong) !important;
@@ -1512,262 +1518,18 @@ public class Server: @unchecked Sendable {
         border-radius: 0 !important;
         box-shadow: none;
       }
-      .conversation-chat-form { padding: 10px 10px 14px !important; }
-      [data-slot="input-area"] { border-radius: 15px !important; }
+      .conversation-chat-form { padding: 0 0 8px !important; }
+      [data-slot="input-area"] { border-radius: var(--chat-form-single-row-radius, 20px) !important; }
     }
 
     @media (prefers-reduced-motion: reduce) {
       [data-slot="input-area"] { transition: none !important; }
     }
     </style>
-    <script>
-    (function(){
-        var _isMLX = /*_IS_MLX_PLACEHOLDER*/false;
-        console.log('[AFM] _isMLX =', _isMLX);
-        var _aiGradient = 'linear-gradient(to right, #3b82f6, #a855f7, #ec4899, #f97316)';
-
-        function rebrand(){
-            document.querySelectorAll('h1,h2,h3,p,span').forEach(function(el){
-                if(el.textContent==='llama.cpp' || el.textContent==='AFM'){
-                    if (el.textContent !== 'AFM') el.textContent='AFM';
-                    if(!el.nextElementSibling?.classList?.contains('afm-sub')){
-                        var sub = document.createElement('div');
-                        sub.className = 'afm-sub';
-                        sub.style.cssText = 'font-size:11px;color:#888;font-weight:normal;margin-top:4px;';
-                        sub.textContent = 'llama.cpp webui';
-                        el.parentElement.insertBefore(sub, el.nextSibling);
-                    }
-                    var existingBadge = el.parentElement.querySelector('.afm-ai-badge');
-                    if(_isMultiModel && existingBadge){ existingBadge.remove(); existingBadge=null; }
-                    if(!_isMultiModel && !existingBadge){
-                        var badge = document.createElement('div');
-                        badge.className = 'afm-ai-badge';
-                        badge.style.cssText = 'display:inline-flex;align-items:center;gap:5px;margin-top:8px;font-size:13px;font-weight:600;';
-                        if(_isMLX){
-                            badge.innerHTML = '<span style="font-size:15px;flex-shrink:0">⚡</span>'
-                                + '<span style="background:linear-gradient(to right, #f97316, #eab308);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;">Swift MLX</span>';
-                        } else {
-                        badge.innerHTML = '<img src="data:image/png;base64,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" width="18" height="18" style="flex-shrink:0" />'
-                            + '<span style="background:'+_aiGradient+';-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;">Apple Intelligence</span>';
-                        }
-                        el.parentElement.insertBefore(badge, el.nextElementSibling?.nextElementSibling || null);
-                    }
-                }
-            });
-            document.title=document.title.replace('llama.cpp','AFM');
-        }
-
-        var _userClickedModel = false;
-        var _isMultiModel = false; // detected from /v1/models count
-
-        // Auto-select "foundation" model in router mode if no model is selected
-        function autoSelectFoundation(){
-            var trigger = getModelTrigger();
-            if(!trigger) { return; }
-            var txt = (trigger.textContent || '').trim();
-            // Already selected
-            if(txt && !txt.includes('Select model')){ return; }
-            // Open the dropdown
-            _selectingModel = true;
-            trigger.click();
-            setTimeout(function(){
-                // Find the "foundation" option in the listbox
-                var options = document.querySelectorAll('[role="option"]');
-                var found = false;
-                for(var i=0;i<options.length;i++){
-                    var label = (options[i].textContent || '').trim().toLowerCase();
-                    if(label.indexOf('foundation') !== -1 || label.indexOf('apple') !== -1){
-                        options[i].click();
-                        found = true;
-                        break;
-                    }
-                }
-                // If only one option and not found by name, click the first one
-                if(!found && options.length === 1){
-                    options[0].click();
-                }
-                // Close dropdown if still open
-                setTimeout(function(){
-                    var trigger2 = getModelTrigger();
-                    if(trigger2){
-                        var listbox = document.querySelector('[role="listbox"]');
-                        if(listbox){ trigger2.click(); }
-                    }
-                    _selectingModel = false;
-                }, 150);
-            }, 300);
-        }
-
-        function getModelTrigger(){
-            var form = document.querySelector('[data-slot="chat-form"]');
-            if(!form) return null;
-
-            // Prefer the actual model picker button (popover/listbox trigger)
-            var popoverButtons = form.querySelectorAll('button[aria-haspopup="listbox"],button[data-slot="popover-trigger"]');
-            if(popoverButtons.length > 0) return popoverButtons[0];
-
-            // Fallback: find a button that looks like model text, not action buttons
-            var buttons = form.querySelectorAll('button');
-            for(var i=0;i<buttons.length;i++){
-                var txt = (buttons[i].textContent || '').trim();
-                if(!txt) continue;
-                if(txt.includes('Select model')) return buttons[i];
-                if(txt !== 'Send' && txt !== 'Stop' && txt !== '+') return buttons[i];
-            }
-            return null;
-        }
-
-        // Listen for user clicks on model dropdown options to track user intent
-        document.addEventListener('click', function(e){
-            if(!_isMultiModel) return;
-            var el = e.target;
-            while(el && el !== document.body){
-                if(el.getAttribute && el.getAttribute('role') === 'option'){
-                    _userClickedModel = true;
-                    setTimeout(function(){
-                        var trigger = getModelTrigger();
-                        if(trigger){
-                            var model = trigger.textContent.trim();
-                            if(model && !model.includes('Select model')){
-                                localStorage.setItem('afm-preferred-model', model);
-                            }
-                        }
-                        _userClickedModel = false;
-                    }, 300);
-                    return;
-                }
-                el = el.parentElement;
-            }
-        }, true);
-
-        // Model info strip
-        var _lastModel = '';
-        var _selectingModel = false; // Prevent repeated auto-select during dropdown animation
-        var _modelsCache = null;
-
-        function fmtCtx(n){
-            if(!n) return '';
-            if(n>=1000) return Math.round(n/1024)+'K ctx';
-            return n+' ctx';
-        }
-
-        function getOrCreateStrip(){
-            var el = document.getElementById('afm-model-info');
-            if(el) return el;
-            var trigger = getModelTrigger();
-            if(!trigger) return null;
-            var parent = trigger.parentElement;
-            if(!parent) return null;
-            el = document.createElement('div');
-            el.id = 'afm-model-info';
-            el.style.cssText = 'font-size:11px;color:#888;padding:2px 8px 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:320px;';
-            parent.insertBefore(el, trigger.nextSibling);
-            return el;
-        }
-
-        function updateInfoStrip(){
-            if(_selectingModel) return; // Don't interfere while selecting
-            var trigger = getModelTrigger();
-            if(!trigger) return;
-            var model = trigger.textContent.trim();
-            if(!model || model.includes('Select model')) {
-                var strip = document.getElementById('afm-model-info');
-                if(strip) strip.textContent = '';
-                _lastModel = '';
-                return;
-            }
-            // Re-render if strip was destroyed by SPA re-render even if model unchanged
-            var stripExists = document.getElementById('afm-model-info');
-            if(model === _lastModel && stripExists) return;
-            _lastModel = model;
-
-            // Fetch model details from /v1/models (cached) and /props
-            var p1 = _modelsCache ? Promise.resolve(_modelsCache) : fetch('/v1/models').then(function(r){return r.json()}).then(function(d){_modelsCache=d;return d});
-            var p2 = fetch('/props?model='+encodeURIComponent(model)).then(function(r){return r.json()});
-
-            Promise.all([p1,p2]).then(function(res){
-                var modelsData = res[0];
-                var props = res[1];
-                if(_lastModel !== model) return; // stale
-
-                var backend = '';
-                var hasTools = false;
-                if(modelsData && modelsData.models){
-                    for(var i=0;i<modelsData.models.length;i++){
-                        var m = modelsData.models[i];
-                        if(m.model === model){
-                            // Extract backend from name like "model (Backend)"
-                            var match = m.name && m.name.match(new RegExp('\\\\(([^)]+)\\\\)$'));
-                            if(match) backend = match[1];
-                            if(m.capabilities && m.capabilities.indexOf('tools')!==-1) hasTools=true;
-                            break;
-                        }
-                    }
-                }
-
-                var hasVision = props.modalities && props.modalities.vision;
-                var nCtx = props.default_generation_settings && props.default_generation_settings.n_ctx;
-
-                var parts = [];
-                if(backend) parts.push(backend);
-                if(hasVision) parts.push('Vision');
-                if(hasTools) parts.push('Tools');
-                var ctx = fmtCtx(nCtx);
-                if(ctx) parts.push(ctx);
-
-                var strip = getOrCreateStrip();
-                if(strip) strip.textContent = parts.join(' \\u00b7 ');
-            }).catch(function(){});
-        }
-
-        function refreshModelList(){
-            // Invalidate models cache so info strip picks up new backends
-            _modelsCache = null;
-        }
-
-        function init(){
-            // Embedding models are not alternate chat servers.
-            _isMultiModel = /*_IS_ROUTER*/false;
-            if(_isMultiModel){
-                var attempts = 0;
-                var selectInterval = setInterval(function(){
-                    if(getModelTrigger() || ++attempts >= 40){
-                        clearInterval(selectInterval);
-                        if(!_userClickedModel) autoSelectFoundation();
-                    }
-                }, 100);
-            }
-
-            // Update branding/info on real DOM changes rather than polling.
-            var refreshTimer = null;
-            function scheduleRefresh(){
-                if(refreshTimer) clearTimeout(refreshTimer);
-                refreshTimer = setTimeout(function(){
-                    rebrand();
-                    updateInfoStrip();
-                }, 120);
-            }
-            scheduleRefresh();
-            var observer = new MutationObserver(scheduleRefresh);
-            observer.observe(document.documentElement, { childList: true, subtree: true });
-
-            // Periodically check for new models from background port scanning
-            setInterval(refreshModelList, 15000);
-            setTimeout(refreshModelList, 5000);
-        }
-
-        if(document.readyState==='loading'){
-            document.addEventListener('DOMContentLoaded', init);
-        } else {
-            init();
-        }
-    })();
-    </script>
     """
 
-    /// Always-available local runtime console. This deliberately composes with
-    /// the stock llama.cpp chat DOM instead of replacing it, so conversations,
-    /// uploads, generation controls, and persistence keep their native behavior.
+    // The old process launcher is intentionally inactive. The statistics panel
+    // below uses only the current chat and the read-only metrics endpoint.
     private static let controlCenterTemplate = """
     <style>
       .afm-console-toggle {
@@ -2172,26 +1934,35 @@ public class Server: @unchecked Sendable {
     /// cumulative bucket counts. Toggle button is fixed to the right edge.
     private static let dashboardTemplate = """
     <style>
-      .afm-dash-toggle {
-        position: fixed; right: 4.25rem; top: 1rem;
-        z-index: 999998;
-        min-width: 88px; height: 40px; padding: 0 14px;
+      .afm-toolbar {
+        position: fixed; right: 4.25rem; top: 1rem; z-index: 40;
+        height: 40px; display: flex; align-items: center; padding: 3px;
         border: 1px solid var(--afm-line); background: var(--afm-panel); color: var(--afm-ink);
-        border-radius: 999px;
-        cursor: pointer; font-size: 12px; font-weight: 680; letter-spacing: -0.01em;
-        display: flex; align-items: center; justify-content: center;
-        gap: 7px;
-        box-shadow: 0 8px 24px rgba(24, 32, 44, 0.10);
-        backdrop-filter: blur(18px) saturate(130%);
-        -webkit-backdrop-filter: blur(18px) saturate(130%);
-        transition: background 0.15s, border-color 0.15s, transform 0.15s;
+        border-radius: 999px; box-shadow: 0 8px 24px rgba(24,32,44,.10);
+        backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      }
+      .afm-toolbar button {
+        height: 100%; display: flex; gap: 7px; align-items: center; padding: 0 12px;
+        border-radius: 999px; cursor: pointer; font-size: 12px; font-weight: 650;
+      }
+      .afm-toolbar button:hover { background: var(--afm-panel-muted); }
+      .afm-toolbar button + button { position: relative; }
+      .afm-toolbar button + button::after {
+        content: ""; position: absolute; left: 0; height: 16px; border-left: 1px solid var(--afm-line);
       }
       .afm-dash-toggle::before {
         content: ""; width: 7px; height: 7px; border-radius: 999px;
         background: var(--afm-green); box-shadow: 0 0 0 4px color-mix(in srgb, var(--afm-green) 12%, transparent);
       }
-      .afm-dash-toggle:hover {
-        background: var(--afm-panel-solid); border-color: var(--afm-line-strong); transform: translateY(-1px);
+      body:not(:has(.chat-screen)) .afm-toolbar,
+      body:has([role="dialog"][data-state="open"], [aria-label="Collapse editor"]) .afm-toolbar { display: none; }
+      @media (min-width: 768px) {
+        .chat-screen:not(:has([data-chat-form-lifted])) { padding-top: 3rem; }
+        .afm-toolbar { top: 10px; height: 36px; }
+        /* The toolbar is a sibling of the chat app, outside its tab offset scope. */
+        body:has(nav[aria-label="Open conversations"]) .afm-toolbar {
+          top: calc(10px + var(--chat-tabs-padding-top) + var(--chat-tabs-bar-height));
+        }
       }
       /* Non-modal: no backdrop so the rest of the page stays interactive
          (chat input, model picker, etc.) while the dashboard is open. */
@@ -2206,21 +1977,36 @@ public class Server: @unchecked Sendable {
         overflow-y: auto;
         box-shadow: -8px 0 32px rgba(0,0,0,0.4);
       }
+      .afm-dash:not(.open) { visibility: hidden; }
       .afm-dash.open { transform: translateX(0); }
+      .afm-dash[data-mode="summary"] { width: min(398px,100vw); }
+      .afm-dash[data-mode="summary"] .afm-details { display: none; }
+      .afm-dash[data-mode="summary"] .grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+      .afm-dash .afm-controls { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 16px; }
+      .afm-controls button {
+        font-size: 12px; font-weight: 600; padding: 6px 10px;
+        color: #e2e8f0; border-radius: 8px; background: #243247; cursor: pointer;
+      }
+      .afm-controls button[aria-pressed="true"] { background: #ffac62; color: #271708; }
+      .afm-controls button:hover { box-shadow: inset 0 0 0 1px #94a3b8; }
+      .afm-controls button:disabled { opacity: .6; cursor: default; }
+      #afm-console-caps { color: #cbd5e1; margin: 3px 0; font-size: 12px; }
+      #afm-dash-model, #afm-chat-model { overflow-wrap: anywhere; max-height: 3.2em; overflow: auto; }
+      #afm-dash-status:not(.err) { color: #6ee7b7; }
+      .afm-dash .afm-dash-meta { min-width: 0; flex: 1; }
+      .afm-dash header img { width: 36px; height: 36px; }
+      .afm-dash [data-key="ttft"] .val { color: #93c5fd; }
+      .afm-dash[data-mode="summary"] .afm-tile { padding: 9px 10px; }
+      .afm-dash[data-mode="summary"] .afm-tile .val { font-size: 17px; }
+      .afm-dash header strong { color: #f8fafc; font-size: 14px; }
+      @media (prefers-reduced-motion: reduce) { .afm-dash { transition: none; } }
       .afm-dash header {
         position: sticky; top: 0; z-index: 1;
         background: linear-gradient(to right, #1e293b, #0f172a);
         padding: 14px 20px; border-bottom: 1px solid #334155;
-        display: flex; align-items: baseline; gap: 14px;
-      }
-      .afm-dash header h1 {
-        margin: 0; font-size: 16px; font-weight: 600;
-        background: linear-gradient(to right, #3b82f6, #a855f7, #ec4899);
-        -webkit-background-clip: text; -webkit-text-fill-color: transparent;
-        background-clip: text;
+        display: flex; align-items: center; gap: 12px;
       }
       .afm-dash header .afm-dash-meta { color: #94a3b8; font-size: 11px; }
-      .afm-dash header .afm-dash-meta b { color: #cbd5e1; font-weight: 600; }
       .afm-dash header .afm-dash-close {
         margin-left: auto; background: none; border: 1px solid #334155;
         color: #cbd5e1; padding: 4px 10px; border-radius: 4px; cursor: pointer;
@@ -2230,19 +2016,19 @@ public class Server: @unchecked Sendable {
       .afm-dash section { padding: 16px 20px; border-bottom: 1px solid #1e293b; }
       .afm-dash section h2 {
         margin: 0 0 10px; font-size: 11px; font-weight: 700;
-        color: #64748b; text-transform: uppercase; letter-spacing: 1.2px;
+        color: #a1afc4; text-transform: uppercase; letter-spacing: 1.2px;
       }
       .afm-dash .grid {
         display: grid; gap: 8px;
         grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
       }
       .afm-tile {
-        background: #1e293b; border: 1px solid #334155; border-radius: 6px;
+        min-width: 0; background: #1e293b; border: 1px solid #334155; border-radius: 12px;
         padding: 10px 12px;
       }
-      .afm-tile .lbl { color: #64748b; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; }
-      .afm-tile .val { color: #f1f5f9; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 4px; }
-      .afm-tile .sub { color: #64748b; font-size: 10px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+      .afm-tile .lbl { color: #a1afc4; font-size: 10px; text-transform: uppercase; letter-spacing: .6px; }
+      .afm-tile .val { color: #f1f5f9; font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 4px; overflow-wrap: anywhere; }
+      .afm-tile .sub { color: #a1afc4; font-size: 10px; margin-top: 2px; font-variant-numeric: tabular-nums; }
       .afm-tile.accent .val { color: #60a5fa; }
       .afm-tile.live .val { color: #34d399; }
       .afm-bar {
@@ -2261,13 +2047,13 @@ public class Server: @unchecked Sendable {
       .afm-hist .name { color: #cbd5e1; font-size: 12px; font-weight: 600; flex: 1; }
       .afm-hist .pcts { color: #94a3b8; font-size: 11px; }
       .afm-hist .pcts b { color: #f1f5f9; }
-      .afm-hist .summary { color: #64748b; font-size: 10px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+      .afm-hist .summary { color: #a1afc4; font-size: 10px; margin-top: 2px; font-variant-numeric: tabular-nums; }
       .afm-hist .bars {
         display: flex; align-items: flex-end; gap: 1px; height: 36px;
         margin-top: 6px;
       }
       .afm-hist .bars > span {
-        flex: 1; background: #475569; border-radius: 1px 1px 0 0; min-height: 1px;
+        flex: 1; background: #a1afc4; border-radius: 1px 1px 0 0; min-height: 1px;
       }
       .afm-hist .bars > span.hot { background: linear-gradient(to top, #3b82f6, #60a5fa); }
       .afm-spark {
@@ -2289,29 +2075,43 @@ public class Server: @unchecked Sendable {
       .afm-reasons .bar { height: 8px; background: #334155; border-radius: 4px; overflow: hidden; }
       .afm-reasons .bar > div { height: 100%; background: #34d399; transition: width 0.3s; }
       .afm-reasons .v { color: #f1f5f9; text-align: right; }
-      .afm-status { font-size: 11px; color: #64748b; }
+      .afm-status { font-size: 11px; color: #a1afc4; }
       .afm-status.err { color: #f87171; }
-      .afm-empty { color: #64748b; font-size: 11px; font-style: italic; }
+      .afm-empty { color: #a1afc4; font-size: 11px; font-style: italic; }
       @media (max-width: 767px) {
-        .afm-dash-toggle { top: 0.65rem; right: 3.5rem; min-width: 72px; height: 36px; padding: 0 11px; }
+        .afm-toolbar { top: calc(var(--corner-control-top, 10px) + 44px); right: 12px; height: 36px; }
+        .afm-toolbar button { padding: 0 10px; }
         .afm-dash { width: 100vw; }
+        .afm-dash section { padding: 12px; }
+        .afm-dash .grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+        .afm-tile .val { font-size: 17px; }
       }
     </style>
-    <button class="afm-dash-toggle" id="afm-dash-toggle" title="Open AFM /metrics dashboard (Esc to close)">Live stats</button>
-    <aside class="afm-dash" id="afm-dash" aria-hidden="true">
+    <div class="afm-toolbar" role="group" aria-label="AFM statistics">
+      <button id="afm-console-toggle" aria-controls="afm-dash" aria-expanded="false">AFM controls</button>
+      <button class="afm-dash-toggle" id="afm-dash-toggle" aria-controls="afm-dash" aria-expanded="false">Live stats</button>
+    </div>
+    <aside class="afm-dash" id="afm-dash" aria-label="AFM statistics" aria-hidden="true" inert>
       <header>
-        <h1>AFM /metrics</h1>
+        <img src="./favicon.svg" alt="AFM" />
         <div class="afm-dash-meta">
-          <span id="afm-dash-model">—</span> ·
-          <span id="afm-dash-status" class="afm-status">connecting…</span>
+          <strong>AFM server metrics</strong> · <span id="afm-dash-status" class="afm-status">connecting…</span>
+          <div id="afm-dash-model">—</div>
+          <div id="afm-chat-model" hidden></div>
+          <div id="afm-console-caps"></div>
         </div>
         <button class="afm-dash-close" id="afm-dash-close">Close</button>
       </header>
-
+      <div class="afm-controls" id="afm-console" role="group" aria-label="Statistics controls">
+        <button id="afm-console-summary">Overview</button>
+        <button id="afm-console-stats">Details</button>
+        <button id="afm-pause">Pause</button>
+        <button id="afm-refresh">Refresh</button>
+      </div>
       <section>
         <h2>Live</h2>
         <div class="grid" id="afm-live-grid"></div>
-        <div style="margin-top:10px; font-size:11px; color:#64748b;">Decode rate (last 60s):</div>
+        <div style="margin-top:10px; font-size:11px; color:#a1afc4;">Throughput over the last 60 samples</div>
         <div class="afm-spark" id="afm-spark"></div>
       </section>
 
@@ -2320,50 +2120,73 @@ public class Server: @unchecked Sendable {
         <div class="grid" id="afm-counter-grid"></div>
       </section>
 
-      <section>
+      <section class="afm-details">
         <h2>Finished reasons</h2>
         <div class="afm-reasons" id="afm-reasons"></div>
       </section>
 
-      <section>
+      <section class="afm-details">
         <h2>Latency histograms</h2>
         <div class="grid" style="grid-template-columns: 1fr;" id="afm-latency-grid"></div>
       </section>
 
-      <section>
+      <section class="afm-details">
         <h2>Size + sampling histograms</h2>
         <div class="grid" style="grid-template-columns: 1fr;" id="afm-size-grid"></div>
       </section>
 
-      <section style="font-size:10px; color:#475569;">
-        Last scrape: <span id="afm-dash-ts">—</span>. Polling interval: 1s.
+      <section style="font-size:10px; color:#a1afc4;">
+        Last update <span id="afm-dash-ts">—</span> · <a href="/metrics" target="_blank" rel="noopener">Raw metrics ↗</a>
       </section>
     </aside>
     <script>
     (function(){
       // ── Toggle plumbing ────────────────────────────────────────────
       var dash = document.getElementById('afm-dash');
+      var controls = document.getElementById('afm-console-toggle');
       var toggle = document.getElementById('afm-dash-toggle');
       var closeBtn = document.getElementById('afm-dash-close');
-      function openDash() {
+      var summary = document.getElementById('afm-console-summary');
+      var details = document.getElementById('afm-console-stats');
+      var pause = document.getElementById('afm-pause');
+      var refresh = document.getElementById('afm-refresh');
+      var status = document.getElementById('afm-dash-status');
+      var opener;
+      function setView(compact) {
+        dash.dataset.mode = compact ? 'summary' : 'details';
+        summary.setAttribute('aria-pressed', String(compact));
+        details.setAttribute('aria-pressed', String(!compact));
+      }
+      function openDash(button) {
+        if (opener) opener.setAttribute('aria-expanded', 'false');
+        opener = button;
+        opener.setAttribute('aria-expanded', 'true');
+        setView(button === controls);
         dash.classList.add('open');
+        dash.inert = false;
         dash.setAttribute('aria-hidden', 'false');
+        dash.scrollTop = 0;
+        closeBtn.focus({preventScroll:true});
         startPolling();
       }
       function closeDash() {
+        stopPolling();
         dash.classList.remove('open');
+        opener.setAttribute('aria-expanded', 'false');
+        opener.focus({preventScroll:true});
+        dash.inert = true;
         dash.setAttribute('aria-hidden', 'true');
       }
-      toggle.addEventListener('click', function(){
-        dash.classList.contains('open') ? closeDash() : openDash();
-      });
-      closeBtn.addEventListener('click', closeDash);
-      // Esc closes only when focus is NOT inside the chat input
-      // (so the user's escape-to-cancel-typing doesn't accidentally close the panel).
+      controls.onclick = function(){ openDash(controls); };
+      toggle.onclick = function(){ openDash(toggle); };
+      summary.onclick = function(){ setView(true); };
+      details.onclick = function(){ setView(false); };
+      pause.onclick = function(){ state.polling ? stopPolling() : startPolling(); };
+      refresh.onclick = tick;
+      closeBtn.onclick = closeDash;
       document.addEventListener('keydown', function(e){
-        if (e.key !== 'Escape' || !dash.classList.contains('open')) return;
-        var t = e.target;
-        if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+        if (e.key !== 'Escape' || e.defaultPrevented || !dash.classList.contains('open')) return;
+        if (e.target.matches?.('input, textarea') || e.target.isContentEditable) return;
         closeDash();
       });
 
@@ -2385,7 +2208,7 @@ public class Server: @unchecked Sendable {
             continue;
           }
           // sample line: NAME{labels} VALUE   or   NAME VALUE
-          var sp = l.indexOf(' ');
+          var sp = l.lastIndexOf(' ');
           if (sp < 0) continue;
           var head = l.slice(0, sp);
           var val = parseFloat(l.slice(sp + 1));
@@ -2567,23 +2390,19 @@ public class Server: @unchecked Sendable {
 
       // ── Polling state ─────────────────────────────────────────────
       var state = {
+        request: null,
         polling: false,
         timer: null,
         prev: null,        // previous gen-token snapshot for spark rate
         prevTs: null,
         spark: [],         // last 60 tok/s samples (instantaneous, for sparkline only)
         peakClient: 0,     // client-side high-water for inflight (serial mode fallback)
-        // ── Per-completed-request tracking ─────────────────────────────
-        // We detect a request finishing by `requests_completed_total`
-        // ticking up between polls; at that moment the dashboard's
-        // shown rate becomes the CURRENT request's actual decode rate
-        // (Δgen / Δdecode_time_sum), matching what the chat UI shows
-        // per message (model-reported decode tok/s, not wall clock).
-        // The value sticks until another request completes.
-        prevSnap: null,    // { compTot, genTot, decodeSum }
-        lastReqTps: null,  // tok/s of the most recent completed request
-        lastReqGen: null,  // tokens of the most recent completed request
-        lastReqAt: null,   // wall-clock instant we observed the completion
+        // Counters can include several completions between consecutive samples.
+        prevSnap: null,
+        lastReqCount: 0,
+        lastReqTps: null,
+        lastReqGen: null,
+        lastReqAt: null,
         // ── Sticky live values ─────────────────────────────────────────
         // Whatever Active was last seen non-zero, keep it visible so the
         // panel reflects "what just happened" instead of snapping to 0.
@@ -2592,31 +2411,62 @@ public class Server: @unchecked Sendable {
         metrics: {}
       };
 
-      function tick() {
-        fetch('/metrics', { headers: { Accept: 'text/plain' } })
-          .then(function(r){
-            if (!r.ok) throw new Error('HTTP '+r.status);
-            return r.text();
-          })
-          .then(function(txt){
-            state.metrics = parsePrometheus(txt);
-            paint();
-            var statusEl = document.getElementById('afm-dash-status');
-            statusEl.textContent = 'live'; statusEl.classList.remove('err');
-            document.getElementById('afm-dash-ts').textContent = new Date().toLocaleTimeString();
-          })
-          .catch(function(err){
-            var statusEl = document.getElementById('afm-dash-status');
-            statusEl.textContent = 'error: '+err.message; statusEl.classList.add('err');
+      async function tick() {
+        if (state.request) return;
+        var request = new AbortController();
+        state.request = request;
+        refresh.disabled = true;
+        try {
+          var response = await fetch('/metrics', {
+            headers: { Accept: 'text/plain' }, cache: 'no-store', signal: request.signal
           });
+          if (!response.ok) throw new Error('HTTP ' + response.status);
+          var raw = await response.text();
+          if (request.signal.aborted) return;
+          if (!state.polling) resetThroughput();
+          state.metrics = parsePrometheus(raw);
+          paint();
+          status.textContent = state.polling ? 'live' : 'paused';
+          status.classList.remove('err');
+          document.getElementById('afm-dash-ts').textContent = new Date().toLocaleTimeString();
+        } catch (error) {
+          if (request.signal.aborted) return;
+          status.textContent = 'error: ' + error.message;
+          status.classList.add('err');
+        } finally {
+          if (state.request === request) {
+            state.request = null;
+            refresh.disabled = false;
+          }
+        }
+      }
+      function resetThroughput() {
+        state.prev = state.prevTs = state.prevSnap = null;
+        state.lastReqTps = state.lastReqGen = state.lastReqAt = null;
+        state.lastReqCount = 0;
+        state.spark = [];
       }
       function startPolling() {
         if (state.polling) return;
+        // A manual refresh while paused must not seed the next live interval.
+        resetThroughput();
         state.polling = true;
+        pause.textContent = 'Pause';
+        status.textContent = 'connecting…';
         tick();
         state.timer = setInterval(tick, 1000);
       }
-      // Note: we keep polling even when closed so the spark stays continuous.
+      function stopPolling() {
+        clearInterval(state.timer);
+        state.polling = false;
+        if (state.request) state.request.abort();
+        state.request = null;
+        refresh.disabled = false;
+        pause.textContent = 'Resume';
+        status.textContent = 'paused';
+        status.classList.remove('err');
+        resetThroughput();
+      }
 
       // ── Paint loop ────────────────────────────────────────────────
       function paint() {
@@ -2627,16 +2477,15 @@ public class Server: @unchecked Sendable {
           // For our schema each gauge/counter has a single sample.
           return rec.samples[0].value;
         }
-        function modelName() {
-          var rec = m['afm:max_concurrent_slots'];
-          return rec && rec.samples[0] ? rec.samples[0].labels.model_name : '—';
-        }
-
-        var modelHost = document.getElementById('afm-dash-model');
-        modelHost.textContent = '';
-        var modelStrong = document.createElement('b');
-        modelStrong.textContent = modelName();
-        modelHost.appendChild(modelStrong);
+        var active = document.getElementById('afm-model-info');
+        var reported = m['afm:max_concurrent_slots']?.samples[0]?.labels.model_name;
+        // A gateway selection changes the chat, not the source of /metrics.
+        document.getElementById('afm-dash-model').textContent = reported || 'Local AFM server';
+        var selected = active?.dataset.model;
+        var chat = document.getElementById('afm-chat-model');
+        chat.hidden = !selected || selected === reported;
+        chat.textContent = chat.hidden ? '' : 'Chat · ' + selected;
+        document.getElementById('afm-console-caps').textContent = active?.textContent.trim() || '';
 
         var runningRaw = single('afm:num_requests_running') || 0;
         var waiting = single('afm:num_requests_waiting') || 0;
@@ -2644,7 +2493,8 @@ public class Server: @unchecked Sendable {
         var slots   = single('afm:max_concurrent_slots') || 0;
         var gpu     = single('afm:gpu_cache_usage_perc');
         var genTot  = single('afm:generation_tokens_total') || 0;
-        var promTot = single('afm:prompt_tokens_total') || 0;
+        var computed = single('afm:prompt_tokens_total');
+        var full = single('vllm:prompt_tokens_total');
         var startTot = single('afm:requests_started_total') || 0;
         var compTot = single('afm:requests_completed_total') || 0;
         var hits    = single('afm:radix_cache_hits_total') || 0;
@@ -2670,18 +2520,15 @@ public class Server: @unchecked Sendable {
         var now = Date.now();
         if (running > 0) { state.lastActive = running; state.lastActiveAt = now; }
 
-        // Detect a request completing on this poll: requests_completed_total
-        // ticked up. When it does, compute that request's TRUE decode tok/s
-        // from the deltas of cumulative counters — this matches the chat
-        // UI's per-message "X.XX t/s" (which is gen_tokens / decode_time
-        // straight from the model). The value sticks in state.lastReqTps
-        // until another request completes.
+        // Use the ratio of total generated tokens to total decode time for
+        // completions since the previous snapshot. Keep it until the next one.
         if (state.prevSnap == null) {
           state.prevSnap = { compTot: compTot, genTot: genTot, decodeSum: decodeSum };
         } else if (compTot > state.prevSnap.compTot) {
           var dGen = genTot - state.prevSnap.genTot;
           var dDec = decodeSum - state.prevSnap.decodeSum;
           if (dDec > 0 && dGen > 0) {
+            state.lastReqCount = compTot - state.prevSnap.compTot;
             state.lastReqTps = dGen / dDec;
             state.lastReqGen = dGen;
             state.lastReqAt = now;
@@ -2701,21 +2548,14 @@ public class Server: @unchecked Sendable {
           if (state.spark.length > 60) state.spark.shift();
         }
 
-        // Display priority for the Decode rate tile:
-        //   1. Actively generating now → use decodeSum-based live rate
-        //      (Δgen since the active request started / Δdecode if we
-        //       can compute it; fall back to the spark window).
-        //   2. Last completed request's rate (sticky) — matches the chat
-        //      UI's per-message t/s number.
-        //   3. Lifetime cumulative gen / decode_sum.
-        //   4. 0.
+        // Prefer live throughput, then recent completions, then the lifetime rate.
         var displayTps = null, displaySub = '', displayLabel = 'Decode rate';
         if (running > 0) {
           // Live: prefer the spark's recent peak so a fast in-progress
           // burst shows realistic tok/s instead of being averaged down
           // against the 1s polling window.
-          var window = state.spark.slice(-5);
-          var nz = window.filter(function(v){ return v > 0; });
+          var recent = state.spark.slice(-5);
+          var nz = recent.filter(function(v){ return v > 0; });
           if (nz.length) {
             displayTps = Math.max.apply(Math, nz);
             displaySub = 'generating';
@@ -2728,9 +2568,10 @@ public class Server: @unchecked Sendable {
         } else if (state.lastReqTps != null) {
           displayTps = state.lastReqTps;
           var ageS = state.lastReqAt ? Math.max(0, Math.round((now - state.lastReqAt) / 1000)) : 0;
-          displaySub = 'last request · ' + (state.lastReqGen ? state.lastReqGen + ' tok' : '') +
-                      (ageS > 0 ? ' · ' + ageS + 's ago' : '');
-          displayLabel = 'Decode rate (last)';
+          var multiple = state.lastReqCount > 1;
+          displaySub = (multiple ? state.lastReqCount + ' requests' : 'last request') +
+                       ' · ' + state.lastReqGen + ' tok' + (ageS > 0 ? ' · ' + ageS + 's ago' : '');
+          displayLabel = multiple ? 'Decode rate (avg)' : 'Decode rate (last)';
         } else if (decodeSum > 0) {
           displayTps = genTot / decodeSum;
           displaySub = 'lifetime avg';
@@ -2771,7 +2612,7 @@ public class Server: @unchecked Sendable {
             sub: displaySub, cls: 'live' },
           { key: 'sustained', lbl: 'Sustained throughput',
             val: sustained == null ? '—' : sustained.toFixed(1) + ' tok/s',
-            sub: 'wall-clock · last ' + state.spark.length + 's',
+            sub: 'wall-clock average',
             cls: 'live' },
           { key: 'inflight', lbl: serialMode ? 'Active' : 'In-flight',
             val: activeVal, sub: activeSub, cls: 'accent',
@@ -2783,10 +2624,12 @@ public class Server: @unchecked Sendable {
           val: String(conn),
           sub: 'peak ' + connPeak,
           cls: 'accent' });
-        if (!serialMode) {
-          liveTiles.push({ key: 'queue', lbl: 'Queue depth',
-            val: String(waiting), sub: 'cap ' + slots });
-        }
+        liveTiles.push({ key: 'queue', lbl: 'Queue depth',
+          val: String(waiting), sub: serialMode ? 'serial' : 'cap ' + slots });
+        var firstCount = single('afm:time_to_first_token_seconds_count');
+        var firstSum = single('afm:time_to_first_token_seconds_sum');
+        liveTiles.push({ key: 'ttft', lbl: 'First token',
+          val: firstCount && firstSum != null ? fmtSec(firstSum / firstCount) : '—', sub: 'lifetime avg' });
         liveTiles.push({ key: 'gpu', lbl: 'GPU memory',
           val: gpu == null ? '—' : fmtPct(gpu),
           sub: gpu == null ? 'not exported' : 'of recommended VRAM',
@@ -2794,7 +2637,7 @@ public class Server: @unchecked Sendable {
         var radixFill = single('afm:radix_cache_fill_perc');
         liveTiles.push({ key: 'radix', lbl: 'Prefix cache fill',
           val: radixFill == null ? '—' : fmtPct(radixFill),
-          sub: radixFill == null ? '--disable-prefix-caching active' : 'radix tree',
+          sub: radixFill == null ? 'not reported' : 'radix tree',
           barPct: radixFill });
         renderTiles(document.getElementById('afm-live-grid'), liveTiles);
         var sparkHost = document.getElementById('afm-spark');
@@ -2811,7 +2654,8 @@ public class Server: @unchecked Sendable {
         var hitRate = (hits + misses) > 0 ? hits / (hits + misses) : null;
         renderTiles(document.getElementById('afm-counter-grid'), [
           { key: 'gen', lbl: 'Generation tokens', val: fmtN(genTot) },
-          { key: 'prompt', lbl: 'Prompt tokens', val: fmtN(promTot) },
+          { key: 'prompt', lbl: 'Prompt tokens', val: fmtN(full ?? computed),
+            sub: full == null ? 'computed' : fmtN(computed) + ' computed' },
           { key: 'started', lbl: 'Requests started', val: fmtN(startTot) },
           { key: 'completed', lbl: 'Requests completed', val: fmtN(compTot), sub: startTot ? fmtPct(compTot/startTot) + ' of started' : '' },
           { key: 'hits', lbl: 'Radix cache hits', val: fmtN(hits) },
@@ -2847,7 +2691,7 @@ public class Server: @unchecked Sendable {
         // Size + sampling
         var sizeHost = document.getElementById('afm-size-grid');
         var sizeHists = [
-          ['afm:request_prompt_tokens_bucket',     'Prompt tokens / request',     fmtN],
+          ['afm:request_prompt_tokens_bucket',     'Computed prompt tokens / request',     fmtN],
           ['afm:request_generation_tokens_bucket', 'Generation tokens / request', fmtN],
           ['afm:request_params_n_bucket',          'Sampling param n',            fmtN],
           ['afm:request_params_best_of_bucket',    'Sampling param best_of',      fmtN],
@@ -2898,10 +2742,7 @@ public class Server: @unchecked Sendable {
             throw Abort(.internalServerError, reason: "WebUI index is not UTF-8 HTML.")
         }
 
-        // Inject custom CSS before </head>
-        if let headEndRange = htmlString.range(of: "</head>") {
-            htmlString.insert(contentsOf: customCSS, at: headEndRange.lowerBound)
-        }
+        Self.injectWebUI(into: &htmlString)
 
         var headers = HTTPHeaders()
         headers.add(name: .contentType, value: "text/html; charset=utf-8")
@@ -3165,7 +3006,7 @@ public class Server: @unchecked Sendable {
             // Development: Resources folder in current working directory
             "\(cwd)/Resources/webui",
             // Development: llama.cpp submodule UI output
-            "\(cwd)/vendor/llama.cpp/tools/ui/dist",
+            "\(cwd)/vendor/llama.cpp/ui/apps/chat/dist",
             // Legacy llama.cpp builds produced a single compressed entry point.
             "\(cwd)/vendor/llama.cpp/tools/server/public"
         ]

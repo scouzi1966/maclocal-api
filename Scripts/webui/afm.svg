@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
+  <title>AFM</title>
+  <defs>
+    <linearGradient id="sunset" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#ffad39"/>
+      <stop offset=".6" stop-color="#ed641b"/>
+      <stop offset="1" stop-color="#d74516"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="18" fill="url(#sunset)"/>
+  <path d="M8 42 15 22 22 42 M11 36H19 M27 42V22H36 M27 32H34 M41 42V22L48 34 55 22V42"
+        fill="none" stroke="white" stroke-width="4.2" stroke-linejoin="round" stroke-linecap="round"/>
+</svg>
