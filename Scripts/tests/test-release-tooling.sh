@@ -238,6 +238,8 @@ INSTALL_PREFIX="$prefix" "$ROOT_DIR/Scripts/uninstall.sh"
 [[ -f "$prefix/share/afm/keep-me" ]] || fail "uninstall deleted an unrelated share/afm file"
 
 for workflow in "$ROOT_DIR/.github/workflows/release.yml" "$ROOT_DIR/.github/workflows/nightly.yml"; do
+  grep -Fq "node-version: '24'" "$workflow" || \
+    fail "$(basename "$workflow") does not use Node.js 24 for the WebUI"
   grep -Fq 'cp -R Resources/webui/. release-package/Resources/webui/' "$workflow" || \
     fail "$(basename "$workflow") does not recursively stage the WebUI"
   grep -Fq 'Scripts/verify-webui.sh release-package/Resources/webui' "$workflow" || \
@@ -250,23 +252,41 @@ done
 grep -Fq 'rm -rf "$REPO_ROOT/build"' "$ROOT_DIR/Scripts/build-nightly-wheel.sh" || \
   fail "nightly wheel builds do not remove stale setuptools build output"
 
+mkdir -p "$WORK_ROOT/old-node"
+printf '#!/bin/sh\necho 20.19.0\n' > "$WORK_ROOT/old-node/node"
+printf '#!/bin/sh\nexit 1\n' > "$WORK_ROOT/old-node/npm"
+chmod +x "$WORK_ROOT/old-node/"*
+if PATH="$WORK_ROOT/old-node:$PATH" "$ROOT_DIR/Scripts/build-webui.sh" >"$WORK_ROOT/node.log" 2>&1; then
+  fail "WebUI build accepted Node.js 20"
+fi
+grep -Fq 'Node.js 20.19.0 is unsupported' "$WORK_ROOT/node.log" || fail "Missing Node.js upgrade hint"
+
 webui="$WORK_ROOT/split-webui"
 immutable="$webui/_app/immutable"
 mkdir -p "$immutable"/{entry,chunks,assets}
 for name in _app/version.json build.json manifest.webmanifest config.json sw.js; do
   printf '{}' > "$webui/$name"
 done
+mkdir -p "$webui/recommended-mcp"
+printf 'icon' > "$webui/recommended-mcp/test.ico"
+printf '{path:"%s"}\n' config.json sw.js recommended-mcp/test.ico > "$webui/service-worker.js"
 printf '<html>' > "$webui/index.html"
 for name in entry/start entry/app entry/payload chunks/lazy; do
   printf 'export {}' > "$immutable/$name.hash.js"
-  printf '"_app/immutable/%s.hash.js"\n' "$name" >> "$webui/service-worker.js"
+  printf '{path:"_app/immutable/%s.hash.js"}\n' "$name" >> "$webui/service-worker.js"
 done
 grep '/entry/' "$webui/service-worker.js" >> "$webui/index.html"
 printf '</html>' >> "$webui/index.html"
 printf 'body{}' > "$immutable/assets/app.hash.css"
-printf '"_app/immutable/assets/app.hash.css"' >> "$webui/service-worker.js"
+printf '{path:"_app/immutable/assets/app.hash.css"}' >> "$webui/service-worker.js"
 "$ROOT_DIR/Scripts/verify-webui.sh" "$webui"
 
+mv "$webui/recommended-mcp/test.ico" "$WORK_ROOT/test.ico"
+if "$ROOT_DIR/Scripts/verify-webui.sh" "$webui" >"$WORK_ROOT/icon.log" 2>&1; then
+  fail "WebUI verifier accepted a missing static asset"
+fi
+grep -Fq 'test.ico' "$WORK_ROOT/icon.log" || fail "Expected missing static asset error"
+mv "$WORK_ROOT/test.ico" "$webui/recommended-mcp/test.ico"
 cp "$immutable/entry/app.hash.js" "$immutable/entry/app.stale.js"
 if "$ROOT_DIR/Scripts/verify-webui.sh" "$webui" >"$WORK_ROOT/stale-webui.log" 2>&1; then
   fail "WebUI verifier accepted a stale entry point"

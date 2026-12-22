@@ -46,20 +46,22 @@ worker = (root / "service-worker.js").read_text()
 if not re.search(r"<html\b", index, re.I):
     sys.exit("[ERROR] WebUI index.html is not an HTML document")
 
-def assets(text):
-    return set(re.findall(r"_app/immutable/[\w./-]+", text))
-
-precache = assets(worker)
-files = {p.relative_to(root).as_posix() for p in (root / "_app/immutable").rglob("*")
+# Each entry in the pinned SvelteKit worker's immutable and static lists
+# has a path field. Also check the HTML references and files emitted separately.
+precache = set(re.findall(r"""\bpath:\s*["'`]([^"'`]+)["'`]""", worker))
+index_assets = set(re.findall(r"_app/immutable/[\w./-]+", index))
+required = {"index.html", "build.json", "manifest.webmanifest", "_app/version.json", "service-worker.js"}
+files = {p.relative_to(root).as_posix() for p in root.rglob("*")
          if p.is_file() and p.stat().st_size and not p.name.startswith(".")}
-missing = (precache | assets(index)) - files
+missing = (precache | index_assets | required) - files
 if missing:
     sys.exit(f"[ERROR] Missing or empty WebUI asset: {min(missing)}")
-if files - precache:
-    sys.exit(f"[ERROR] Unexpected WebUI asset: {min(files - precache)}")
+unexpected = files - precache - required
+if unexpected:
+    sys.exit(f"[ERROR] Unexpected WebUI asset: {min(unexpected)}")
 for name in ("start", "app", "payload"):
     entries = list((root / "_app/immutable/entry").glob(f"{name}.*.js"))
-    if len(entries) != 1 or entries[0].relative_to(root).as_posix() not in assets(index):
+    if len(entries) != 1 or entries[0].relative_to(root).as_posix() not in index_assets:
         sys.exit(f"[ERROR] Expected one WebUI {name} entry referenced by index.html")
 if not any(path.endswith(".css") for path in precache):
     sys.exit("[ERROR] Missing WebUI stylesheet")

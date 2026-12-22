@@ -3,7 +3,20 @@
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 ui="$root/vendor/llama.cpp/ui"
-revision="$(git -C "$root/vendor/llama.cpp" rev-parse --short=12 HEAD)"
+readonly revision_length=12
+# The pinned demo package needs 22.18, and Vite excludes Node 23.
+readonly node_lts_major=22 node_lts_min_minor=18 node_current_min_major=24
+if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
+    echo "[webui] Install Node.js $node_current_min_major with npm to build the WebUI." >&2
+    exit 1
+fi
+node_version="$(node -p 'process.versions.node')"
+IFS=. read -r major minor _ <<< "$node_version"
+if ! (( major >= node_current_min_major || (major == node_lts_major && minor >= node_lts_min_minor) )); then
+    echo "[webui] Node.js $node_version is unsupported. Use Node.js $node_current_min_major or later, or $node_lts_major.$node_lts_min_minor+ in the $node_lts_major.x series." >&2
+    exit 1
+fi
+revision="$(git -C "$root/vendor/llama.cpp" rev-parse --short="$revision_length" HEAD)"
 stage="$(mktemp -d "$root/.webui-build.XXXXXXXX")"
 cleanup_stage() {
     # Finder can recreate .DS_Store while node_modules is being removed

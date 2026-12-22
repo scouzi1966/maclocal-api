@@ -543,6 +543,10 @@ Start with the [AFMKit public API guide](docs/afmkit-public-api.md) and the
 ### Build main with Xcode 27
 
 SwiftPM resolves AFMKit directly from the commit in `Package.resolved`.
+For `afm -w`, run `make webui` in the checkout or use `./build.sh` to build
+both the executable and the UI. The WebUI build uses npm and Node.js 24
+(Node.js 22.18 or later in the 22.x series also works). Homebrew, pip and
+standalone installations include the built UI.
 
 ```bash
 git clone --recurse-submodules https://github.com/scouzi1966/maclocal-api.git

@@ -88,3 +88,48 @@
 +		}
  
  		// callers at the same time (a send, the pickers) share one request
+--- a/src/service-worker/index.ts
++++ b/src/service-worker/index.ts
+@@ -4,9 +4,10 @@
+ import { self } from '$app/service-worker';
+ 
+-const CACHE = `llama-ui-${version}`;
++const CACHE_PREFIX = 'afm-webui-';
++const CACHE = `${CACHE_PREFIX}${version}`;
+ // sw.js is the legacy worker path; it must always come from the network, as must config.json,
+ // which a host may change between two loads of the same build
+ const PRECACHE = [
+-	'./',
++	// AFM injects the active backend into the HTML on each server launch.
+ 	'manifest.webmanifest',
+ 	'_app/version.json',
+@@ -31,5 +32,9 @@
+ 			.keys()
+ 			.then((keys) =>
+-				Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)))
++				Promise.all(
++					keys
++						.filter((key) => key.startsWith(CACHE_PREFIX) && key !== CACHE)
++						.map((key) => caches.delete(key))
++				)
+ 			)
+ 	);
+--- a/static/sw.js
++++ b/static/sw.js
+@@ -6,5 +6,15 @@
+ 		(async () => {
+ 			await self.registration.unregister();
+-			for (const key of await caches.keys()) await caches.delete(key);
++			// A different app may have used the same loopback port. Only retire
++			// the prior Workbox precache when the stored page belongs to AFM.
++			const scope = self.registration.scope;
++			const legacy = `workbox-precache-v2-${scope}`;
++			if (await caches.has(legacy)) {
++				const cache = await caches.open(legacy);
++				const page = await cache.match(scope, { ignoreSearch: true });
++				if (page && (await page.text()).includes('id="afm-dash-toggle"')) {
++					await caches.delete(legacy);
++				}
++			}
+ 			for (const c of await self.clients.matchAll({ type: 'window' })) c.navigate(c.url);
+ 		})()

@@ -83,7 +83,7 @@ macafm/share/
 
 # WebUI build artifacts
 Resources/webui/
-vendor/llama.cpp/tools/server/webui/node_modules/
+vendor/llama.cpp/ui/apps/chat/node_modules/
 vendor/llama.cpp/tools/server/public/
 
 # Repo-local Codex shared assets only; keep local state out of git

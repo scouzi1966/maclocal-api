@@ -38,7 +38,7 @@ swift --version           # needs Swift 5.9+ (swift-tools-version: 5.9)
 git --version
 
 # 6. Node.js + npm (for llama.cpp webui build — Svelte/Vite frontend)
-node --version            # Node 18+ recommended
+node --version            # Node.js 24 recommended
 npm --version
 ```
 
@@ -52,8 +52,8 @@ npm --version
 | 4 | Xcode (full) | `xcode-select -p` points to Xcode.app | pass/fail | mlx-swift uses Metal SDK (not in standalone CLI Tools) | Install from App Store → search "Xcode" |
 | 5 | Swift 5.9+ | `swift --version` | pass/fail | swift-tools-version: 5.9 in Package.swift | Included with Xcode |
 | 6 | Git | `git --version` | pass/fail | Submodule init (mlx-swift-lm, llama.cpp) | `brew install git` |
-| 7 | Node.js 18+ | `node --version` | pass/fail | llama.cpp webui build (Svelte/Vite) | `brew install node` |
-| 8 | npm | `npm --version` | pass/fail | `npm install` + `npm run build` for webui | Included with Node.js |
+| 7 | Node.js 24 recommended | `node --version` | pass/fail | llama.cpp webui build (Svelte/Vite) | `brew install node` |
+| 8 | npm | `npm --version` | pass/fail | `npm ci` and `npm run build` for WebUI | Included with Node.js |
 
 **Important Xcode notes:**
 - Standalone CLI Tools (`xcode-select --install`) are NOT sufficient — mlx-swift imports the Metal framework which requires the full Xcode SDK
@@ -62,7 +62,7 @@ npm --version
 
 **If anything is missing**, present the failing items with install commands and ask the user to confirm when ready. Alternative Node.js install:
 
-- **Node.js + npm** (via nvm instead of Homebrew): `curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash && nvm install 22`
+- **Node.js + npm** (via nvm instead of Homebrew): `curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.1/install.sh | bash && nvm install 24`
 
 **Do NOT proceed with the build until all prerequisites pass.**
 
@@ -113,7 +113,7 @@ Scripts/swiftpm-reliable.sh test -c release
 The script already handles:
    - `git submodule update --init --recursive`
    - `Scripts/apply-mlx-patches.sh` (apply + verify)
-   - llama.cpp webui build (npm install + build)
+   - Llama Chat build from `vendor/llama.cpp/ui/apps/chat` with the shared libraries and AFM patch. Run `make webui` to rebuild the UI alone and `Scripts/verify-webui.sh Resources/webui` to verify it.
    - Swift package resolve + clean + build
    - Version injection: writes the git commit SHA into `BuildInfo.swift` (then restores it after build)
    - Strip symbols for release builds
