@@ -10,7 +10,7 @@ Pin the public AFMKit package to the version used in [Package.swift](../Package.
 ```swift
 .package(
     url: "https://github.com/scouzi1966/AFMKit.git",
-    exact: "0.1.23"
+    exact: "0.1.24"
 )
 ```
 

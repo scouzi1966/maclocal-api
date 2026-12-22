@@ -397,7 +397,7 @@ wheels = [
 
 [[package]]
 name = "macafm"
-version = "0.9.21"
+version = "0.9.22"
 source = { editable = "." }
 
 [package.optional-dependencies]
