@@ -240,6 +240,7 @@ private struct AFMWebLaunchSnapshot: Sendable {
 /// passed directly to Foundation.Process (never a shell), and only arguments
 /// assembled from the server-side allowlists below reach this actor.
 private actor AFMWebRuntimeManager {
+    private var closing = false
     private var process: Process?
     private var logHandle: FileHandle?
     private var port: Int?
@@ -253,6 +254,7 @@ private actor AFMWebRuntimeManager {
         request: AFMWebLaunchRequest,
         startingAt startPort: Int
     ) throws -> AFMWebLaunchSnapshot {
+        guard !closing else { throw Abort(.serviceUnavailable, reason: "Server is shutting down") }
         // Select the port inside the actor. Concurrent start requests must not
         // both observe the same free port before either child is running.
         guard let port = Server.availableWebRuntimePort(startingAt: startPort) else {
@@ -307,6 +309,11 @@ private actor AFMWebRuntimeManager {
         self.logPath = logURL.path
         self.command = displayCommand
         return snapshot()
+    }
+
+    func shutdown() {
+        closing = true
+        _ = stop()
     }
 
     func stop() -> AFMWebLaunchSnapshot {
@@ -492,6 +499,8 @@ public class Server: @unchecked Sendable {
     }
     
     private func configure() throws {
+        // Install one registry before concurrent requests can look it up.
+        _ = app.inflightRegistry
         app.http.server.configuration.port = port
         app.http.server.configuration.hostname = hostname
 
@@ -2752,6 +2761,42 @@ public class Server: @unchecked Sendable {
     }
     
     public func start() async throws {
+        var bound = false
+        var startupError: Error?
+        do {
+            try Task.checkCancellation()
+            try await prepareToServe()
+            try Task.checkCancellation()
+            try await app.server.start(address: .hostname(hostname, port: port))
+            bound = true
+            try await startIntegrations()
+
+            // Both an earlier shutdown request and cancellation end this wait.
+            for await _ in shutdownSignal.stream {}
+        } catch {
+            startupError = error
+        }
+
+        // Run teardown outside the cancelled task, including when startup
+        // failed after discovery, bind, or a partially started integration.
+        await Task { [bound] in
+            telegramBridge?.stop()
+            telegramBridge = nil
+            await app.inflightRegistry.shutdown()
+            await webRuntimeManager.shutdown()
+            if let discovery = app.backendDiscovery {
+                await discovery.stopScanning()
+            }
+            if bound { await app.server.shutdown() }
+            if let mlxModel { await mlxModel.unload() }
+            if let afmModel { await afmModel.unload() }
+            try? await app.asyncShutdown()
+        }.value
+        if let startupError { throw startupError }
+        print("Server shutdown complete")
+    }
+
+    private func prepareToServe() async throws {
         // Print ASCII art splash screen
         let version = BuildInfo.fullVersion
 
@@ -2877,6 +2922,7 @@ public class Server: @unchecked Sendable {
         print("")
 
         // Start backend discovery scanning (gateway mode only)
+        try Task.checkCancellation()
         if gatewayEnabled, let discovery = app.backendDiscovery {
             await discovery.startPeriodicScanning()
 
@@ -2900,63 +2946,30 @@ public class Server: @unchecked Sendable {
                 print("")
             }
         }
+    }
 
-        // Start the server
-        try await app.server.start(address: .hostname(hostname, port: port))
-
+    private func startIntegrations() async throws {
+        try Task.checkCancellation()
         if let telegramConfiguration {
             let bridge = try TelegramBridge(config: telegramConfiguration)
-            try await bridge.start()
             self.telegramBridge = bridge
+            try await bridge.start()
         }
 
         // Open browser if webui is enabled
+        try Task.checkCancellation()
         if webuiEnabled && webuiPath != nil && ProcessInfo.processInfo.environment["AFM_WEBUI_MANAGED_CHILD"] != "1" {
             let url = "http://\(browserLaunchHost(for: hostname)):\(port)"
             print("  🌐 Opening WebUI in browser: \(url)")
             print("")
-            Task { @MainActor in
-                self.openBrowser(url: url)
-            }
-        }
-
-        // Wait indefinitely (until shutdown is called)
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            // Store continuation for later use in shutdown
-            app.storage[ContinuationKey.self] = continuation
+            await openBrowser(url: url)
         }
     }
-    
+
+    private let shutdownSignal = AsyncStream<Void>.makeStream()
+
     public func shutdown() {
-        print("🛑 Shutting down server...")
-        telegramBridge?.stop()
-        telegramBridge = nil
-
-        // Shutdown the server first
-        Task {
-            _ = await webRuntimeManager.stop()
-            // Stop backend discovery
-            if let discovery = app.backendDiscovery {
-                await discovery.stopScanning()
-            }
-
-            await app.server.shutdown()
-
-            if let mlxModel {
-                await mlxModel.unload()
-            }
-            if let afmModel {
-                await afmModel.unload()
-            }
-
-            print("Server shutdown complete")
-
-            // Resume the continuation to exit the wait
-            if let continuation = app.storage[ContinuationKey.self] {
-                continuation.resume()
-                app.storage[ContinuationKey.self] = nil
-            }
-        }
+        shutdownSignal.continuation.finish()
     }
 
     /// Find the webui index.html.gz file
@@ -3038,7 +3051,7 @@ public class Server: @unchecked Sendable {
     /// Open URL in default browser
     @MainActor
     private func openBrowser(url: String) {
-        guard let targetURL = URL(string: url) else { return }
+        guard !Task.isCancelled, let targetURL = URL(string: url) else { return }
 
         #if canImport(AppKit)
         if NSWorkspace.shared.open(targetURL) {

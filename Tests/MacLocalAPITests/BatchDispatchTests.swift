@@ -1049,6 +1049,39 @@ final class BatchAPIControllerTests: XCTestCase {
         XCTAssertEqual(service.ensureBatchModeCallCount, 1)
     }
 
+    func testShutdownCancelsQueuedBatchBeforeAnyRequestStarts() async throws {
+        service.enforceCapacity = true
+        service.maxConcurrent = 1
+        XCTAssertTrue(service.tryReserveSlot())
+        defer { service.releaseSlot() }
+        let line = """
+        {"custom_id":"queued","method":"POST","url":"/v1/chat/completions","body":{"model":"test","messages":[{"role":"user","content":"hello"}]}}
+        """
+        let file = await store.storeFile(filename: "input.jsonl", purpose: "batch", data: Data(line.utf8))
+        let body = """
+        {"input_file_id":"\(file.id)","endpoint":"/v1/chat/completions","completion_window":"24h"}
+        """
+        var headers = HTTPHeaders()
+        headers.contentType = .json
+        var id = ""
+        try await app.testable(method: .running(port: 0)).test(
+            .POST, "/v1/batches", headers: headers, body: ByteBuffer(string: body)
+        ) { response async in
+            XCTAssertEqual(response.status, .ok)
+            let object = try? JSONSerialization.jsonObject(with: Data(response.body.string.utf8)) as? [String: Any]
+            id = object?["id"] as? String ?? ""
+        }
+        XCTAssertFalse(id.isEmpty)
+        await app.inflightRegistry.shutdown()
+        for _ in 0..<40 {
+            if await store.getBatch(id)?.status == "cancelled" { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let batch = await store.getBatch(id)
+        XCTAssertEqual(batch?.status, "cancelled")
+        XCTAssertEqual(service.generateStreamingCallCount, 0)
+    }
+
     func testCreateBatchFailsWhenEnsureBatchModeFails() async throws {
         service.shouldFailEnsureBatchMode = true
 

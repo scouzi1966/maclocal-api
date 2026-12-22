@@ -7,6 +7,49 @@ import Testing
 /// Tests for the inflight request registry that powers T1.4 (mid-stream cancel
 /// on client disconnect) and T1.5 (POST /v1/chat/completions/{id}/cancel).
 struct InflightCancelTests {
+    @Test("shutdown cancels a running operation outside chat and prevents later work")
+    func shutdownCancelsGeneration() async throws {
+        let registry = InflightRequestRegistry()
+        let started = AsyncStream<Void>.makeStream()
+        let work = Task {
+            try await registry.untilShutdown {
+                started.continuation.finish()
+                try await Task.sleep(for: .seconds(10))
+            }
+        }
+        for await _ in started.stream {}
+        await registry.shutdown()
+        do {
+            try await work.value
+            Issue.record("Generation ran to completion after shutdown")
+        } catch is CancellationError {}
+        let late = TestFlag()
+        await #expect(throws: (any Error).self) {
+            try await registry.untilShutdown { late.set() }
+        }
+        #expect(!late.value)
+        #expect(await registry.count == 0)
+    }
+
+    @Test("shutdown cancels shared IDs, forgets conversation keys and rejects late registrations")
+    func shutdownClosesAdmission() async {
+        let registry = InflightRequestRegistry()
+        let key = String(repeating: "a", count: 32)
+        let first = TestFlag()
+        let second = TestFlag()
+        let late = TestFlag()
+        await registry.register(id: "shared", conversation: "a", streamKey: key, cancel: { first.set() })
+        await registry.register(id: "shared", cancel: { second.set() })
+        await registry.shutdown()
+        await registry.shutdown()
+        #expect(first.value && second.value)
+        #expect(await registry.cancelConversation("a", streamKey: key) == false)
+        let token = await registry.register(id: "new", cancel: { late.set() })
+        #expect(token == nil)
+        #expect(late.value)
+        #expect(await registry.count == 0)
+    }
+
     @Test("conversation cancellation is isolated even with a shared request ID")
     func cancelOnlyMatchingConversation() async {
         let registry = InflightRequestRegistry()

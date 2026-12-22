@@ -24,13 +24,15 @@ POLL_SECONDS = 0.1
 
 
 class SourceWiringTests(unittest.TestCase):
-    def test_fatal_errors_cross_all_three_server_run_loops(self):
+    def test_all_three_server_commands_share_error_forwarding(self):
         source = (ROOT/'Sources/AFMCLI/main.swift').read_text()
-        self.assertEqual(source.count('let serverFailure = Mutex<(any Error)?>(nil)'), 3)
-        self.assertEqual(source.count('serverFailure.withLock { $0 = error }\n                shouldKeepRunning = false'), 3)
-        self.assertEqual(source.count('if let error = serverFailure.withLock({ $0 }) { throw error }'), 3)
-        handler = source.split('func handleShutdown(', 1)[1].split('\n}', 1)[0]
-        self.assertNotIn('serverFailure', handler)
+        self.assertEqual(source.count('try runServer {'), 3)
+        self.assertEqual(source.count('try await server.start()'), 3)
+        owner = source.split('private func runServer(', 1)[1].split('\n}', 1)[0]
+        self.assertIn('try await start()', owner)
+        self.assertIn('.failure(error)', owner)
+        self.assertIn('try outcome.get()', owner)
+        self.assertIn('task.cancel()', owner)
 
 
 @unittest.skipUnless(BINARY, 'Set AFM_STARTUP_TEST_BINARY to a rebuilt binary; source guards alone are not runtime proof')
@@ -50,7 +52,7 @@ class StartupSubprocessTests(unittest.TestCase):
         (self.work/'stderr.log').write_text(result.stderr)
         (self.work/'result.json').write_text(json.dumps({'command': command, 'exit_code': result.returncode}, indent=2))
         self.assertEqual(result.returncode, expected_exit, result.stdout + result.stderr)
-        self.assertNotIn('Server shutdown complete.', result.stdout)
+        self.assertNotIn('Server shutdown complete', result.stdout)
         self.assertNotIn('Unexpected argument', result.stderr)
         if expected_exit != os.EX_USAGE:
             self.assertNotIn('Usage:', result.stderr)
@@ -124,6 +126,7 @@ class StartupSubprocessTests(unittest.TestCase):
                         time.sleep(POLL_SECONDS)
                 os.killpg(proc.pid, signal.SIGINT)
                 self.assertEqual(proc.wait(timeout=TIMEOUT_SECONDS), 0)
+                self.assertEqual((self.work/'server.log').read_text().count('Server shutdown complete'), 1)
             finally:
                 if proc.poll() is None:
                     os.killpg(proc.pid, signal.SIGKILL)

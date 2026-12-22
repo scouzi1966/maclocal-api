@@ -18,6 +18,7 @@ actor InflightRequestRegistry {
     typealias Registration = UUID
 
     private var inflight: [String: [Registration: @Sendable () -> Void]] = [:]
+    private var closing = false
 
     // Client-supplied request IDs are not necessarily unique. Scope
     // conversation cancellation to the owning registration.
@@ -38,6 +39,10 @@ actor InflightRequestRegistry {
         streamKey: String? = nil,
         cancel: @escaping @Sendable () -> Void
     ) -> Registration? {
+        guard !closing else {
+            cancel()
+            return nil
+        }
         guard !id.isEmpty else { return nil }
         let registration = Registration()
         inflight[id, default: [:]][registration] = cancel
@@ -46,6 +51,38 @@ actor InflightRequestRegistry {
             conversations[registration] = (conversation, streamKey, id)
         }
         return registration
+    }
+
+    /// Track non-chat generation without exposing batch work through the
+    /// single-chat cancel endpoint. Registration and closure are actor-isolated.
+    func untilShutdown<Value: Sendable>(
+        _ operation: @escaping @Sendable () async throws -> Value
+    ) async throws -> Value {
+        guard !closing else { throw Abort(.serviceUnavailable, reason: "Server is shutting down") }
+        let id = UUID().uuidString
+        let task = Task {
+            try Task.checkCancellation()
+            return try await operation()
+        }
+        let registration = register(id: id, cancel: { task.cancel() })
+        defer { release(id: id, registration: registration) }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+
+    /// Close admission and signal all live phases before HTTP shutdown waits
+    /// for clients. A late registration cannot slip between these operations.
+    func shutdown() {
+        closing = true
+        let pending = inflight
+        inflight.removeAll()
+        conversations.removeAll()
+        for group in pending.values {
+            for cancel in group.values { cancel() }
+        }
     }
 
     /// Remove `id` from the registry without firing the cancel closure.

@@ -59,6 +59,7 @@ struct MessagesController: RouteCollection {
             remoteAddress: request.remoteAddress, peerCertificateChain: request.peerCertificateChain,
             logger: request.logger, byteBufferAllocator: request.byteBufferAllocator, on: request.eventLoop
         )
+        await chatRequest.storage.setWithAsyncShutdown(RequestIDKey.self, to: request.afmRequestID)
         let response = try await chatHandler(chatRequest)
         guard let output = try await response.body.collect(on: chatRequest.eventLoop).get() else {
             throw Abort(.internalServerError, reason: "chat backend returned an empty response")

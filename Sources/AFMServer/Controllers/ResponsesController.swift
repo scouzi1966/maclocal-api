@@ -298,6 +298,7 @@ struct ResponsesController: RouteCollection {
             byteBufferAllocator: request.byteBufferAllocator,
             on: request.eventLoop
         )
+        await chatRequest.storage.setWithAsyncShutdown(RequestIDKey.self, to: request.afmRequestID)
         let chatResponse = try await handler(chatRequest)
         guard (200..<300).contains(chatResponse.status.code) else {
             throw Abort(chatResponse.status, reason: "Chat generation failed")

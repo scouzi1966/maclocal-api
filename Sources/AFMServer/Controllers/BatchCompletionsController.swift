@@ -74,7 +74,10 @@ struct BatchCompletionsController: RouteCollection {
         }
 
         // Auto-promote if needed
-        try await service.ensureBatchMode(concurrency: batchReq.requests.count)
+        let registry = req.inflightRegistry
+        try await registry.untilShutdown {
+            try await self.service.ensureBatchMode(concurrency: batchReq.requests.count)
+        }
 
         let response = Response(status: .ok)
         response.headers.replaceOrAdd(name: .contentType, value: "text/event-stream")
@@ -105,8 +108,7 @@ struct BatchCompletionsController: RouteCollection {
         let pp = presencePenalty
         let sd = seed
 
-        response.body = .init(asyncStream: { writer in
-            defer { svc.releaseBatchReference() }
+        let writeStream: @Sendable (any AsyncBodyStreamWriter) async -> Void = { writer in
             let encoder = JSONEncoder()
             // Per-request streams feed into a shared async channel. A writer
             // failure escapes the throwing group so queued/generating child
@@ -152,6 +154,14 @@ struct BatchCompletionsController: RouteCollection {
                 }
             } catch {
                 mergedContinuation.finish()
+                try? await writer.write(.end)
+            }
+        }
+        response.body = .init(asyncStream: { writer in
+            defer { svc.releaseBatchReference() }
+            do {
+                try await registry.untilShutdown { await writeStream(writer) }
+            } catch {
                 try? await writer.write(.end)
             }
         })

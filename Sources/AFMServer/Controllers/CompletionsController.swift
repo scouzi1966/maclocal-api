@@ -43,6 +43,10 @@ struct CompletionsController: RouteCollection {
     }
 
     private func completions(req: Request) async throws -> Response {
+        try await req.inflightRegistry.untilShutdown { try await self.generate(req: req) }
+    }
+
+    private func generate(req: Request) async throws -> Response {
         let request: CompletionRequest
         do {
             request = try req.content.decode(CompletionRequest.self)
@@ -212,6 +216,11 @@ struct CompletionsController: RouteCollection {
             }
         }
         guard let terminal else {
+            if Task.isCancelled {
+                return try errorResponse(
+                    request: request, status: .serviceUnavailable,
+                    message: "Generation cancelled.", type: "cancelled", code: "cancelled")
+            }
             return try errorResponse(
                 request: request,
                 status: .internalServerError,
@@ -253,8 +262,7 @@ struct CompletionsController: RouteCollection {
         let id = completionID()
         let created = Int(Date().timeIntervalSince1970)
         let includeUsage = completionRequest.includeStreamingUsage
-        response.body = .init(asyncStream: { writer in
-            defer { lease?.release() }
+        let writeStream: @Sendable (any AsyncBodyStreamWriter) async -> Void = { writer in
             let connectionToken = telemetry.connectionOpened()
             defer { telemetry.connectionClosed(connectionToken) }
             let encoder = JSONEncoder()
@@ -329,7 +337,7 @@ struct CompletionsController: RouteCollection {
                 }
                 if writeFailed { break }
             }
-            if !terminalSeen && !writeFailed {
+            if !terminalSeen && !writeFailed && !Task.isCancelled {
                 let error = OpenAIError(
                     message: "Raw completion provider ended without a terminal event",
                     type: "server_error",
@@ -339,6 +347,15 @@ struct CompletionsController: RouteCollection {
                 try? await writeEvent(error, encoder: encoder, to: writer)
             }
             try? await writer.write(.end)
+        }
+        let registry = request.inflightRegistry
+        response.body = .init(asyncStream: { writer in
+            defer { lease?.release() }
+            do {
+                try await registry.untilShutdown { await writeStream(writer) }
+            } catch {
+                try? await writer.write(.end)
+            }
         })
         return response
     }
