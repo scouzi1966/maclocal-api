@@ -6,9 +6,13 @@
 	const model = $derived(id ? modelsStore.findModelByName(id) : null);
 	const router = $derived(serverStore.isRouterMode);
 	const caps = $derived(model?.capabilities ?? []);
-	const mlx = $derived(String(serverStore.props?.role) === 'mlx' || caps.includes('mlx_runtime'));
+	// Both local providers share the mlx API role. Their runtime labels are explicit.
+	const dwarfStar = $derived(caps.includes('dwarfstar_runtime'));
+	const mlx = $derived(!dwarfStar && (caps.includes('mlx_runtime') || String(serverStore.props?.role) === 'mlx'));
+	const apple = $derived(!dwarfStar && !mlx && id === 'foundation');
 	const backend = $derived(
-		id === 'foundation' ? 'Apple Intelligence' :
+		dwarfStar ? 'DwarfStar' :
+		apple ? 'Apple Intelligence' :
 		mlx ? 'Swift MLX' : model?.name.match(/\(([^)]+)\)$/)?.[1] ?? 'Router'
 	);
 
@@ -30,8 +34,8 @@
 {#if welcome}
 	<h1 class="afm-wordmark">AFM</h1>
 	<div class="afm-sub">llama.cpp WebUI</div>
-	{#if !router && id}
-		<div class="afm-ai-badge" class:mlx class:apple={!mlx}>{backend}</div>
+	{#if !router && model}
+		<div class="afm-ai-badge" class:mlx class:apple>{backend}</div>
 	{/if}
 {:else if id}
 	<div id="afm-model-info" data-model={id} data-backend={backend}>

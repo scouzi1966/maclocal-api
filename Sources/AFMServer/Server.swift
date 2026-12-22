@@ -1185,7 +1185,7 @@ public class Server: @unchecked Sendable {
                 let loadedDescriptor = mlxChatService?.loadedModelDescriptor(model: mlxModelID)
                 return PropsResponse(
                     default_generation_settings: DefaultGenerationSettings(
-                        n_ctx: 8192,
+                        n_ctx: self.contextWindow ?? 8192,
                         params: GenerationParams(
                             n_predict: -1,
                             temperature: self.temperature ?? 0.8,
@@ -1430,7 +1430,7 @@ public class Server: @unchecked Sendable {
       display: inline-flex; align-items: center; gap: 6px; margin-bottom: 12px;
       font-weight: 680; font-size: 14px; color: var(--afm-ink);
     }
-    .afm-ai-badge::before {
+    .afm-ai-badge.apple::before {
       content: ""; width: 18px; height: 18px;
       background: center / contain no-repeat url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADQAAAAyCAYAAAATIfj2AAAAAXNSR0IArs4c6QAAADhlWElmTU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAAqACAAQAAAABAAAANKADAAQAAAABAAAAMgAAAADxNzqZAAAGSElEQVRoBe2aa4hVVRTHHU0nxTRNoZjRbCSnmDEle1l+iDJCKypIsyYCNchJLCoI6kNEQmhmhFBh5JcKi8KBHiSBNCMVZA/LsqnJGVLJsKxMranxNf3+t7su6+w5595zH8pILvi511577bXOPnefvfc544ABJ+XkHTiud6DqWGbr7e29nPiz4Ww4CO2wrqqqajvliSMMpAY2QJwcwvgUDD4hRsSFToCdUEjexqF/D4oLHApbgpFspL4UVkJX0PZMv/6VuNhl7oKPos/3F0x9CLzkfKRe6X36jc6FTYSDusKsrIi7ONo0qC/MifJrGBjnW4ot9SpH0rEkuBmmwRmgVWs3dMBmeADmgWQH1LOa9WRqwT/EugjTJ2D5m9E74QKogzHQC7vgA3iXWIcoyxeSV8HD0A1p5Vkca+KyYx8E50H4rGFKlB20zIyLF9rsDoX2XJ1Az1NZlDMUp+zD/RfYC1rRRsFZUA3FyhE6zOWXasnXMe+AGMxtdF7rAuxBfw26YCicC9PhfKiEvE+QLbAT9FxdDLfAKSA5AI0MSu3FCYPRVNsGJptQdIcjgu05c6D8Cd6EH50tTtXm2g6vB406VUSE9umw3/mtijikrRCgwQU5gj4x7IttEujiTBabD4aRcAnMhiaYC9fAZBji/N6jbqLnSr9MRLDdbw6U2yONaSt0vMEF2Rr2o02/YKvz0aaZu9DQP6lOnwtBe5aJVsuI0FBnjdmyz6AjHeIqdNSdNYkb0IPWmC3nxMVJY6P/yy7W3+gNvh/1c1z7YfSSBlTvgmhajbAk6DeBApvkXXmsX1JJkDGw24JRapmuNX90TVeTbWYvuiSCT7JAAbDNAt1FEy0A2gjLEmJcB37qfUt9nIJStoDJmpITEUEbpMnnKPPBLwJ7qWt3r4gQ6z7wopulgfrZMKvkZASa6qMH+j7qM0oOntCRmI8GeXxVU3FQQtd0ZgK0+ohZXfvNlHQRivcidjNoqwilzwpYVHSiTQHdFS+bqWTmdlHBinQmh6aaZoEX7Vkjiwz1nzsdrwK/Q1vgsla0tBdDsuHwuyV15VZ0nQfTCx2ugG4XxK8+mgp16aOV5kmOJS5/qGoFHJ0qMo5j4WcX4U/066HD2ZanClaGE7m+cfmeRl/h6lLXpwqP4xrX8S90naa1F9zr7Bpw8bt1qivI5NIZ0CQ3IzA8YsZsmf90gtMo6HGdFto1YBsNfj/QN7djIuR53F1Dm0+CvcW16W02WXDUymLS51egoc0aKZcmRyqvhdibXJ7IUo39UtemTT5yIA6njb4VmPzAi9RRq2TLVlePHCCdvSyVC9RLZ6ML0uZ0qXq5NNGLX+6MKWM4IL2RmugrTrgrd1gjZb3TK6lqjxvmAn7vdKk+rz6c6PU+XhiAnhN/Vot8S6DNP6x+8PEBS7AGOfQ9Iie0VcFbYLIx15ik4PmqeVNqcA9B5o5R6muNSU9SjHLsBJ9pCSj1aSsj6OPgDdcm9XZrTyxxqgW/D6mjTtUvwGJVnIRTMjFu2gZi3+jid6EvAn0H9yusXNZD3o88uZw46r1/OxSShThU5NRAnIGgKb0aCokGODx3wWkUdYAn4A8oJDpFrITJaWKbD/4ahLaKV+BXKCQ68jRZ/5JKAgyDebAW/Bss1Vj5CGver5y0Dwa9zIUneUwR0RlSh1EdfWZAuimWdqQE1IPppd1XAl2rUZ/XDGxXgz8X+m46pXQ6w5dpr60kPxLpY4aX06nUgB7cT31DVtdikvmAT1kNutP+5E41s5Kuo9RioGl+B5h8XNKFpu1EFk0Vf0ETfF/adCz5EEJ5EcNngVGHTi0AkXcb6n4lTXei9hdRrE7CXWBybVx/Gu+E8G3T+qjU34SmJvRd5RxXx/lU1Eayd1zCZUnB8amDuJVrA/ZT8/T7ysW/O8mvYnaSNbuE+9EnhcGx1YIuPE40ZZ+E6ph+2tdM5Dc+9Kl4nSSngb/ze6gvgQa4DJbDAfCiTfofb0DvhHugEfTsaaodBpPj8u0ic4PIOMeypii1f42AafBdCn+56Cb1WfIr/uv4gCRsAk25JNGmeWvQR5u0plv4a/kYGnSl/oDm0xfWSXwm6HVZu3k3aGXTs7MA8j3442l/DLTaaXC/gd6G74L+/Z8xCt+Wkx7/rzvwL0grYyNpW+UdAAAAAElFTkSuQmCC");
     }
@@ -1958,7 +1958,11 @@ public class Server: @unchecked Sendable {
       body:has([role="dialog"][data-state="open"], [aria-label="Collapse editor"]) .afm-toolbar { display: none; }
       @media (min-width: 768px) {
         .chat-screen:not(:has([data-chat-form-lifted])) { padding-top: 3rem; }
-        .afm-toolbar { top: calc(10px + var(--chat-tabs-offset, 0px)); height: 36px; }
+        .afm-toolbar { top: 10px; height: 36px; }
+        /* The toolbar is a sibling of the chat app, outside its tab offset scope. */
+        body:has(nav[aria-label="Open conversations"]) .afm-toolbar {
+          top: calc(10px + var(--chat-tabs-padding-top) + var(--chat-tabs-bar-height));
+        }
       }
       /* Non-modal: no backdrop so the rest of the page stays interactive
          (chat input, model picker, etc.) while the dashboard is open. */
@@ -1987,7 +1991,7 @@ public class Server: @unchecked Sendable {
       .afm-controls button:hover { box-shadow: inset 0 0 0 1px #94a3b8; }
       .afm-controls button:disabled { opacity: .6; cursor: default; }
       #afm-console-caps { color: #cbd5e1; margin: 3px 0; font-size: 12px; }
-      #afm-dash-model { overflow-wrap: anywhere; max-height: 3.2em; overflow: auto; }
+      #afm-dash-model, #afm-chat-model { overflow-wrap: anywhere; max-height: 3.2em; overflow: auto; }
       #afm-dash-status:not(.err) { color: #6ee7b7; }
       .afm-dash .afm-dash-meta { min-width: 0; flex: 1; }
       .afm-dash header img { width: 36px; height: 36px; }
@@ -2091,8 +2095,9 @@ public class Server: @unchecked Sendable {
       <header>
         <img src="./favicon.svg" alt="AFM" />
         <div class="afm-dash-meta">
-          <strong>Local runtime</strong> · <span id="afm-dash-status" class="afm-status">connecting…</span>
+          <strong>AFM server metrics</strong> · <span id="afm-dash-status" class="afm-status">connecting…</span>
           <div id="afm-dash-model">—</div>
+          <div id="afm-chat-model" hidden></div>
           <div id="afm-console-caps"></div>
         </div>
         <button class="afm-dash-close" id="afm-dash-close">Close</button>
@@ -2392,17 +2397,12 @@ public class Server: @unchecked Sendable {
         prevTs: null,
         spark: [],         // last 60 tok/s samples (instantaneous, for sparkline only)
         peakClient: 0,     // client-side high-water for inflight (serial mode fallback)
-        // ── Per-completed-request tracking ─────────────────────────────
-        // We detect a request finishing by `requests_completed_total`
-        // ticking up between polls; at that moment the dashboard's
-        // shown rate becomes the CURRENT request's actual decode rate
-        // (Δgen / Δdecode_time_sum), matching what the chat UI shows
-        // per message (model-reported decode tok/s, not wall clock).
-        // The value sticks until another request completes.
-        prevSnap: null,    // { compTot, genTot, decodeSum }
-        lastReqTps: null,  // tok/s of the most recent completed request
-        lastReqGen: null,  // tokens of the most recent completed request
-        lastReqAt: null,   // wall-clock instant we observed the completion
+        // Counters can include several completions between consecutive samples.
+        prevSnap: null,
+        lastReqCount: 0,
+        lastReqTps: null,
+        lastReqGen: null,
+        lastReqAt: null,
         // ── Sticky live values ─────────────────────────────────────────
         // Whatever Active was last seen non-zero, keep it visible so the
         // panel reflects "what just happened" instead of snapping to 0.
@@ -2423,6 +2423,7 @@ public class Server: @unchecked Sendable {
           if (!response.ok) throw new Error('HTTP ' + response.status);
           var raw = await response.text();
           if (request.signal.aborted) return;
+          if (!state.polling) resetThroughput();
           state.metrics = parsePrometheus(raw);
           paint();
           status.textContent = state.polling ? 'live' : 'paused';
@@ -2439,8 +2440,16 @@ public class Server: @unchecked Sendable {
           }
         }
       }
+      function resetThroughput() {
+        state.prev = state.prevTs = state.prevSnap = null;
+        state.lastReqTps = state.lastReqGen = state.lastReqAt = null;
+        state.lastReqCount = 0;
+        state.spark = [];
+      }
       function startPolling() {
         if (state.polling) return;
+        // A manual refresh while paused must not seed the next live interval.
+        resetThroughput();
         state.polling = true;
         pause.textContent = 'Pause';
         status.textContent = 'connecting…';
@@ -2456,10 +2465,7 @@ public class Server: @unchecked Sendable {
         pause.textContent = 'Resume';
         status.textContent = 'paused';
         status.classList.remove('err');
-        // Do not include a closed or paused interval in live throughput.
-        state.prev = state.prevTs = state.prevSnap = null;
-        state.lastReqTps = state.lastReqGen = state.lastReqAt = null;
-        state.spark = [];
+        resetThroughput();
       }
 
       // ── Paint loop ────────────────────────────────────────────────
@@ -2473,7 +2479,12 @@ public class Server: @unchecked Sendable {
         }
         var active = document.getElementById('afm-model-info');
         var reported = m['afm:max_concurrent_slots']?.samples[0]?.labels.model_name;
-        document.getElementById('afm-dash-model').textContent = active?.dataset.model || reported || '—';
+        // A gateway selection changes the chat, not the source of /metrics.
+        document.getElementById('afm-dash-model').textContent = reported || 'Local AFM server';
+        var selected = active?.dataset.model;
+        var chat = document.getElementById('afm-chat-model');
+        chat.hidden = !selected || selected === reported;
+        chat.textContent = chat.hidden ? '' : 'Chat · ' + selected;
         document.getElementById('afm-console-caps').textContent = active?.textContent.trim() || '';
 
         var runningRaw = single('afm:num_requests_running') || 0;
@@ -2509,18 +2520,15 @@ public class Server: @unchecked Sendable {
         var now = Date.now();
         if (running > 0) { state.lastActive = running; state.lastActiveAt = now; }
 
-        // Detect a request completing on this poll: requests_completed_total
-        // ticked up. When it does, compute that request's TRUE decode tok/s
-        // from the deltas of cumulative counters — this matches the chat
-        // UI's per-message "X.XX t/s" (which is gen_tokens / decode_time
-        // straight from the model). The value sticks in state.lastReqTps
-        // until another request completes.
+        // Use the ratio of total generated tokens to total decode time for
+        // completions since the previous snapshot. Keep it until the next one.
         if (state.prevSnap == null) {
           state.prevSnap = { compTot: compTot, genTot: genTot, decodeSum: decodeSum };
         } else if (compTot > state.prevSnap.compTot) {
           var dGen = genTot - state.prevSnap.genTot;
           var dDec = decodeSum - state.prevSnap.decodeSum;
           if (dDec > 0 && dGen > 0) {
+            state.lastReqCount = compTot - state.prevSnap.compTot;
             state.lastReqTps = dGen / dDec;
             state.lastReqGen = dGen;
             state.lastReqAt = now;
@@ -2540,14 +2548,7 @@ public class Server: @unchecked Sendable {
           if (state.spark.length > 60) state.spark.shift();
         }
 
-        // Display priority for the Decode rate tile:
-        //   1. Actively generating now → use decodeSum-based live rate
-        //      (Δgen since the active request started / Δdecode if we
-        //       can compute it; fall back to the spark window).
-        //   2. Last completed request's rate (sticky) — matches the chat
-        //      UI's per-message t/s number.
-        //   3. Lifetime cumulative gen / decode_sum.
-        //   4. 0.
+        // Prefer live throughput, then recent completions, then the lifetime rate.
         var displayTps = null, displaySub = '', displayLabel = 'Decode rate';
         if (running > 0) {
           // Live: prefer the spark's recent peak so a fast in-progress
@@ -2567,9 +2568,10 @@ public class Server: @unchecked Sendable {
         } else if (state.lastReqTps != null) {
           displayTps = state.lastReqTps;
           var ageS = state.lastReqAt ? Math.max(0, Math.round((now - state.lastReqAt) / 1000)) : 0;
-          displaySub = 'last request · ' + (state.lastReqGen ? state.lastReqGen + ' tok' : '') +
-                      (ageS > 0 ? ' · ' + ageS + 's ago' : '');
-          displayLabel = 'Decode rate (last)';
+          var multiple = state.lastReqCount > 1;
+          displaySub = (multiple ? state.lastReqCount + ' requests' : 'last request') +
+                       ' · ' + state.lastReqGen + ' tok' + (ageS > 0 ? ' · ' + ageS + 's ago' : '');
+          displayLabel = multiple ? 'Decode rate (avg)' : 'Decode rate (last)';
         } else if (decodeSum > 0) {
           displayTps = genTot / decodeSum;
           displaySub = 'lifetime avg';
