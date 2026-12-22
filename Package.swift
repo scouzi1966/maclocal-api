@@ -24,7 +24,7 @@ if let localAFMKitPath = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WO
     // All providers use the same stable release, including the Muse serving adapter.
     afmKitDependency = .package(
         url: "https://github.com/scouzi1966/AFMKit.git",
-        exact: "0.1.23"
+        exact: "0.1.24"
     )
 }
 
