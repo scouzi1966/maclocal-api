@@ -415,6 +415,7 @@ struct ChatCompletionsController: RouteCollection {
                 streamKey: req.headers.first(name: "X-AFM-Stream-Key"),
                 cancel: { cancelHandle.cancel() }
             )
+            guard requestRegistration != nil else { throw Abort(.serviceUnavailable, reason: "Server is shutting down") }
         } else {
             requestRegistration = nil
         }

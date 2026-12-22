@@ -15,6 +15,29 @@ final class ResponsesControllerTests: XCTestCase {
         try await app.asyncShutdown()
     }
 
+    func testChatAdaptersPreserveRequestIDForCancellation() async throws {
+        app.middleware.use(RequestIDMiddleware())
+        let chat: @Sendable (Request) async throws -> Response = { request in
+            XCTAssertEqual(request.afmRequestID, "test-shutdown")
+            throw Abort(.serviceUnavailable, reason: "Server is shutting down")
+        }
+        try app.register(collection: ResponsesController(defaultModelID: "test-model", chatHandler: chat))
+        try app.register(collection: MessagesController(model: "test-model", chatHandler: chat))
+        var headers = HTTPHeaders()
+        headers.contentType = .json
+        headers.add(name: "X-Request-ID", value: "test-shutdown")
+        for (path, body) in [
+            ("/v1/responses", #"{"input":"hello"}"#),
+            ("/v1/messages", #"{"max_tokens":16,"messages":[{"role":"user","content":"hello"}]}"#)
+        ] {
+            try await app.testable(method: .running(port: 0)).test(
+                .POST, path, headers: headers, body: ByteBuffer(string: body)
+            ) { response async in
+                XCTAssertEqual(response.status, .serviceUnavailable)
+            }
+        }
+    }
+
     func testNonStreamingResponseTranslatesVisionInputAndUsage() async throws {
         let recorder = ResponsesChatRecorder()
         try register(recorder: recorder, content: "I see a red square.")

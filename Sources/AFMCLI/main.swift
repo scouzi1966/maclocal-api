@@ -25,6 +25,9 @@ private func runServer(_ start: @escaping @Sendable () async throws -> Void) thr
             result.withLock { $0 = .success(()) }
         } catch is CancellationError where Task.isCancelled {
             result.withLock { $0 = .success(()) }
+        } catch let error as URLError where Task.isCancelled && error.code == .cancelled {
+            // URLSession can report cancellation during integration startup.
+            result.withLock { $0 = .success(()) }
         } catch {
             result.withLock { $0 = .failure(error) }
         }
@@ -1114,7 +1117,7 @@ struct MlxCommand: ParsableCommand {
             // Prewarm MLX Metal kernels (prefill + decode + gated-delta step) so the FIRST
             // real request doesn't pay the one-time ~0.35s graph/kernel compilation that
             // otherwise inflates time-to-first-token. Best-effort; never blocks serving.
-            if prewarmEnabled {
+            if prewarmEnabled && !Task.isCancelled {
                 let prewarmStart = Date()
                 do {
                     try await mlxModel.prewarm()
@@ -1125,41 +1128,49 @@ struct MlxCommand: ParsableCommand {
                     if verbose { print("MLX prewarm skipped: \(error)") }
                 }
             }
-            let server = try await Server(
-                port: chosenPort,
-                hostname: hostname,
-                verbose: verbose,
-                veryVerbose: veryVerbose || vv,
-                trace: vv,
-                streamingEnabled: !noStreaming,
-                instructions: instructions,
-                adapter: nil,
-                temperature: temperature,
-                randomness: nil,
-                permissiveGuardrails: false,
-                stop: stop,
-                webuiEnabled: webui,
-                gatewayEnabled: false,
-                prewarmEnabled: false,
-                telegramConfiguration: telegramConfiguration,
-                defaultGuidedJsonSchema: defaultGuidedJsonSchema,
-                defaultChatTemplateKwargs: templateKwargs,
-                forceDisableThinking: noThink,
-                mlxModelID: selectedModel,
-                mlxModel: mlxModel,
-                mlxRepetitionPenalty: repetitionPenalty,
-                mlxTopP: topP,
-                mlxMaxTokens: maxTokens,
-                mlxRawOutput: raw,
-                mlxTopK: topK,
-                mlxMinP: minP,
-                mlxPresencePenalty: presencePenalty,
-                mlxSeed: seed,
-                mlxMaxLogprobs: maxLogprobs,
-                contextWindow: contextWindow,
-                rateLimitRequests: rateLimitRequests,
-                rateLimitWindowSeconds: rateLimitWindow
-            )
+            let server: Server
+            do {
+                try Task.checkCancellation()
+                server = try await Server(
+                    port: chosenPort,
+                    hostname: hostname,
+                    verbose: verbose,
+                    veryVerbose: veryVerbose || vv,
+                    trace: vv,
+                    streamingEnabled: !noStreaming,
+                    instructions: instructions,
+                    adapter: nil,
+                    temperature: temperature,
+                    randomness: nil,
+                    permissiveGuardrails: false,
+                    stop: stop,
+                    webuiEnabled: webui,
+                    gatewayEnabled: false,
+                    prewarmEnabled: false,
+                    telegramConfiguration: telegramConfiguration,
+                    defaultGuidedJsonSchema: defaultGuidedJsonSchema,
+                    defaultChatTemplateKwargs: templateKwargs,
+                    forceDisableThinking: noThink,
+                    mlxModelID: selectedModel,
+                    mlxModel: mlxModel,
+                    mlxRepetitionPenalty: repetitionPenalty,
+                    mlxTopP: topP,
+                    mlxMaxTokens: maxTokens,
+                    mlxRawOutput: raw,
+                    mlxTopK: topK,
+                    mlxMinP: minP,
+                    mlxPresencePenalty: presencePenalty,
+                    mlxSeed: seed,
+                    mlxMaxLogprobs: maxLogprobs,
+                    contextWindow: contextWindow,
+                    rateLimitRequests: rateLimitRequests,
+                    rateLimitWindowSeconds: rateLimitWindow
+                )
+            } catch {
+                // start() owns teardown only after construction succeeds.
+                await Task { await mlxModel.unload() }.value
+                throw error
+            }
             if !explicitPort && chosenPort != 9999 {
                 print("MLX API URL: http://\(hostname):\(chosenPort)")
             }
@@ -1394,35 +1405,43 @@ struct MlxCommand: ParsableCommand {
             : chatTemplateKwargs.mapValues { AnyCodable($0) }
         try runServer {
             _ = try await model.load(progress: nil)
-            let server = try await Server(
-                port: chosenPort,
-                hostname: hostname,
-                verbose: verbose,
-                veryVerbose: veryVerbose || vv,
-                trace: vv,
-                streamingEnabled: !noStreaming,
-                instructions: instructions,
-                temperature: temperature,
-                stop: stop,
-                webuiEnabled: webui,
-                gatewayEnabled: false,
-                prewarmEnabled: false,
-                telegramConfiguration: telegramConfiguration,
-                defaultGuidedJsonSchema: defaultGuidedJsonSchema,
-                defaultChatTemplateKwargs: defaultChatTemplateKwargs,
-                forceDisableThinking: forceDisableThinking,
-                mlxModelID: modelID,
-                afmModel: model,
-                mlxTopP: topP,
-                mlxMaxTokens: maxTokens,
-                mlxRawOutput: raw,
-                mlxTopK: topK,
-                mlxMinP: minP,
-                mlxSeed: seed,
-                mlxMaxLogprobs: maxLogprobs,
-                contextWindow: 32_768,
-                rateLimitRequests: rateLimitRequests,
-                rateLimitWindowSeconds: rateLimitWindow)
+            let server: Server
+            do {
+                try Task.checkCancellation()
+                server = try await Server(
+                    port: chosenPort,
+                    hostname: hostname,
+                    verbose: verbose,
+                    veryVerbose: veryVerbose || vv,
+                    trace: vv,
+                    streamingEnabled: !noStreaming,
+                    instructions: instructions,
+                    temperature: temperature,
+                    stop: stop,
+                    webuiEnabled: webui,
+                    gatewayEnabled: false,
+                    prewarmEnabled: false,
+                    telegramConfiguration: telegramConfiguration,
+                    defaultGuidedJsonSchema: defaultGuidedJsonSchema,
+                    defaultChatTemplateKwargs: defaultChatTemplateKwargs,
+                    forceDisableThinking: forceDisableThinking,
+                    mlxModelID: modelID,
+                    afmModel: model,
+                    mlxTopP: topP,
+                    mlxMaxTokens: maxTokens,
+                    mlxRawOutput: raw,
+                    mlxTopK: topK,
+                    mlxMinP: minP,
+                    mlxSeed: seed,
+                    mlxMaxLogprobs: maxLogprobs,
+                    contextWindow: 32_768,
+                    rateLimitRequests: rateLimitRequests,
+                    rateLimitWindowSeconds: rateLimitWindow)
+            } catch {
+                // start() owns teardown only after construction succeeds.
+                await Task { await model.unload() }.value
+                throw error
+            }
             if !explicitPort && chosenPort != 9999 {
                 print("DwarfStar API URL: http://\(hostname):\(chosenPort)")
             }

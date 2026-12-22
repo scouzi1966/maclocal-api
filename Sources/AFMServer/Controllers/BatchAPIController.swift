@@ -176,8 +176,12 @@ struct BatchAPIController: RouteCollection {
         )
 
         // Auto-promote to batch mode
+        let registry = req.inflightRegistry
+        let count = inputLines.count
         do {
-            try await service.ensureBatchMode(concurrency: inputLines.count)
+            try await registry.untilShutdown {
+                try await self.service.ensureBatchMode(concurrency: count)
+            }
         } catch {
             await store.markBatchFailed(batchId, error: BatchError(message: error.localizedDescription, type: "server_error"))
             guard let obj = await store.getBatch(batchId) else {
@@ -193,9 +197,19 @@ struct BatchAPIController: RouteCollection {
         // Each request queues for and individually reserves a generation slot
         // in processOneRequest. Per-request timeout errors do not fail the
         // enclosing batch.
-        let dispatchTask = Task {
+        let dispatchTask = Task { [inputLines] in
             defer { service.releaseBatchReference() }
-            await self.dispatchBatchRequests(batchId: batchId, requests: inputLines)
+            do {
+                try await registry.untilShutdown {
+                    await self.dispatchBatchRequests(batchId: batchId, requests: inputLines)
+                    // The nonthrowing task group can return with queued work unstarted.
+                    try Task.checkCancellation()
+                }
+            } catch {
+                if await store.getBatch(batchId)?.status == "in_progress" {
+                    await store.markBatchCancelled(batchId)
+                }
+            }
         }
         await store.registerDispatchTask(dispatchTask, for: batchId)
 

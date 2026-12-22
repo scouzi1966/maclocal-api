@@ -296,6 +296,16 @@ final class CompletionsControllerTests: XCTestCase {
         XCTAssertEqual(spy.callCount, 1)
     }
 
+    func testShutdownRefusesRawCompletionBeforeGeneratorStarts() async throws {
+        let spy = RawGeneratorSpy(events: [])
+        try register(spy)
+        await app.inflightRegistry.shutdown()
+        try await post(#"{"prompt":"hello"}"#) { response in
+            XCTAssertEqual(response.status, .serviceUnavailable)
+        }
+        XCTAssertEqual(spy.callCount, 0)
+    }
+
     func testRawCompletionCapacityTimeoutReturns503WithoutStartingGenerator() async throws {
         let collector = InferenceTelemetryCollector()
         let gate = SaturatingGenerationAdmitter(capacity: 1, collector: collector)
