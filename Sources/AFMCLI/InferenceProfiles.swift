@@ -58,8 +58,15 @@ private func profileIdentifier(_ value: String) -> String {
 }
 
 extension MlxCommand {
-    mutating func configureInferenceProfile(modelID identifier: String, store: AFMMLXModelStore) throws -> InferenceProfileControls? {
-        let modelID = profileIdentifier(identifier)
+    // Match MLXCacheResolver shorthand even if a directory happens to have
+    // that name. Resolve explicit paths before MLX can change directories.
+    static func profileModelID(_ input: String) -> String {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty { return value }
+        return value.contains("/") ? profileIdentifier(value) : "mlx-community/" + value
+    }
+
+    mutating func configureInferenceProfile(modelID: String, store: AFMMLXModelStore) throws -> InferenceProfileControls? {
         let selection = ModelProfileSelection(modelID: modelID)
         var choice = try inferenceProfile ?? selection.current()
         // Do not reinterpret existing manual tuning or benchmark environments.
@@ -88,15 +95,9 @@ extension MlxCommand {
         if mtp { policy.mtp = true }
         if let requestedMTPDepth { policy.mtpDepth = requestedMTPDepth }
         if let mtpModel, !unmanaged || mtp { policy.assistant = profileIdentifier(mtpModel) }
-        let plan: AFMInferenceProfile.Plan
-        do {
-            plan = unmanaged
-                ? policy.manualPlan(family: family)
-                : try policy.resolve(modelID: modelID, family: family)
-        } catch {
-            if unmanaged && !profileShow { return nil }
-            throw error
-        }
+        let plan = unmanaged
+            ? policy.manualPlan(family: family)
+            : try policy.resolve(modelID: modelID, family: family)
         let environment = ProcessInfo.processInfo.environment
         do {
             try plan.validateEnvironment(environment.merging(plan.environment) { existing, _ in existing })

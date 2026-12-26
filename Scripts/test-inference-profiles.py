@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import shlex
 from pathlib import Path
 import subprocess
 import tempfile
@@ -39,6 +40,7 @@ def verify(binary, root, deepseek_config, smoke_model):
     baseline = preview(qwen, "-v")
     assert baseline["profile"] == "balanced" and not baseline["managed"]
     assert preview(qwen, "--profile", "balanced")["managed"]
+    assert json.loads(run("-m", "q", "--profile-show", cwd=root))["model"] == "mlx-community/q"
     assistant = root / "draft"
     assistant.mkdir()
     (assistant / "config.json").write_text('{"architectures":["DFlash2DraftModel"]}')
@@ -113,6 +115,26 @@ def verify(binary, root, deepseek_config, smoke_model):
             else:
                 assert "prefill 128" in result.stderr and "prefix off" in result.stderr
         print("PASS live custom profile and one-launch override")
+        # Exercise the saved concurrency option with a serial evaluation engine.
+        isolated = {"HOME": str(root), "CFFIXED_USER_HOME": str(root)}
+        suites = root / ".afm" / "evals"
+        listing = run("--eval-list", extra=isolated)
+        assert str(suites) in listing or str(suites.resolve()) in listing, listing
+        run("--eval-init", "probe", extra=isolated)
+        probe = suites / "probe.json"
+        suite = json.loads(probe.read_text())
+        suite["cases"][0].update(prompt="The capital of Canada is what city? Give only the name.",
+                                 expectations={"contains": ["Ottawa"]})
+        suite["defaults"]["maxTokens"] = 32
+        probe.write_text(json.dumps(suite))
+        args = ["-m", live, "--bench", "--eval-suite", "probe", "--no-open"]
+        run(*args, "--concurrent", "2", ok=False, extra=isolated)
+        run(*args, extra=isolated)
+        reports = list(suites.rglob("run.json"))
+        assert len(reports) == 1, reports
+        replay = shlex.split(json.loads(reports[0].read_text())["reproducibilityCommand"])
+        assert replay[replay.index("--profile") + 1] == "local"
+        print("PASS serial evaluation and saved profile replay")
     print("PASS", settings["device"], "DeepSeek bounded prefill", plan["approximate"] if deepseek_config else "no real checkpoint")
 
 

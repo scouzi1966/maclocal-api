@@ -919,8 +919,13 @@ struct MlxCommand: ParsableCommand {
             throw ValidationError("Inference profiles require the native MLX runtime")
         }
         #endif
-        let resolvedModel = try resolveRemoteDwarfStarModelIfNeeded(rawModel)
-        let runtimeBackend = try resolveRuntimeBackend(model: resolvedModel)
+        let resolvedInput = try resolveRemoteDwarfStarModelIfNeeded(rawModel)
+        let runtimeBackend = try resolveRuntimeBackend(model: resolvedInput)
+        #if AFM_INFERENCE_PROFILES
+        let resolvedModel = runtimeBackend == .mlx ? Self.profileModelID(resolvedInput) : resolvedInput
+        #else
+        let resolvedModel = resolvedInput
+        #endif
         // Evaluation owns its serial engine. Only a user-requested server
         // concurrency option conflicts with --eval and --bench.
         let explicitConcurrency = concurrent
