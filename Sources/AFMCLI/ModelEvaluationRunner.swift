@@ -426,6 +426,9 @@ extension MlxCommand {
         openReport: Bool
     ) -> String {
         var args = ["afm", "mlx", "-m", shellQuote(modelID), "--eval"]
+        #if AFM_INFERENCE_PROFILES
+        if let inferenceProfile { args += ["--profile", shellQuote(inferenceProfile)] }
+        #endif
         if suites != ["comprehensive"] {
             for suite in suites { args += ["--eval-suite", shellQuote(suite)] }
         }

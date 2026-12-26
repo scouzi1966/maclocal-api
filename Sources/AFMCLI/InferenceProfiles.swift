@@ -51,17 +51,20 @@ private struct ModelProfileSelection: Sendable {
     }
 }
 
+private func profileIdentifier(_ value: String) -> String {
+    let expanded = (value as NSString).expandingTildeInPath
+    guard FileManager.default.fileExists(atPath: expanded) else { return value }
+    return URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath().path
+}
+
 extension MlxCommand {
-    mutating func configureInferenceProfile(modelID: String, store: AFMMLXModelStore) throws -> InferenceProfileControls? {
+    mutating func configureInferenceProfile(modelID identifier: String, store: AFMMLXModelStore) throws -> InferenceProfileControls? {
+        let modelID = profileIdentifier(identifier)
         let selection = ModelProfileSelection(modelID: modelID)
-        guard [profileShow, profileSave != nil, profileDefault].filter({ $0 }).count <= 1 else {
-            throw ValidationError("Choose one profile management action")
-        }
         var choice = try inferenceProfile ?? selection.current()
-        let managing = profileShow || profileDefault || profileSave != nil
         // Do not reinterpret existing manual tuning or benchmark environments.
-        let unmanaged = choice == nil && !managing
-        if unmanaged && !webui && !tui { return nil }
+        let unmanaged = choice == nil && profileSave == nil && !profileDefault
+        if unmanaged && !profileShow && !webui && !tui { return nil }
         if choice == "pick" {
             guard isatty(STDIN_FILENO) != 0 && isatty(STDOUT_FILENO) != 0 else {
                 throw ValidationError("Profile picker needs an interactive terminal")
@@ -74,8 +77,8 @@ extension MlxCommand {
         }
         let name = choice ?? "balanced"
         var policy = try selection.store.load(name)
-        let directory = store.localDirectory(for: modelID) ?? (modelID.hasPrefix("/") || modelID.hasPrefix(".")
-            ? URL(fileURLWithPath: modelID) : nil)
+        let directory = modelID.hasPrefix("/") ? URL(fileURLWithPath: modelID)
+            : store.localDirectory(for: modelID)
         let family = AFMInferenceProfile.Family.identify(directory: directory)
         if let kvBits { policy.kvBits = kvBits }
         if let concurrent { policy.concurrent = concurrent }
@@ -84,19 +87,21 @@ extension MlxCommand {
         if deprecatedEnablePrefixCaching && !disablePrefixCaching { policy.prefixCaching = true }
         if mtp { policy.mtp = true }
         if let requestedMTPDepth { policy.mtpDepth = requestedMTPDepth }
-        if let mtpModel, !unmanaged || mtp { policy.assistant = mtpModel }
+        if let mtpModel, !unmanaged || mtp { policy.assistant = profileIdentifier(mtpModel) }
         let plan: AFMInferenceProfile.Plan
         do {
-            plan = try policy.resolve(modelID: modelID, family: family)
+            plan = unmanaged
+                ? policy.manualPlan(family: family)
+                : try policy.resolve(modelID: modelID, family: family)
         } catch {
-            if unmanaged { return nil }
+            if unmanaged && !profileShow { return nil }
             throw error
         }
         let environment = ProcessInfo.processInfo.environment
         do {
             try plan.validateEnvironment(environment.merging(plan.environment) { existing, _ in existing })
         } catch {
-            if unmanaged { return nil }
+            if unmanaged && !profileShow { return nil }
             throw ValidationError(error.localizedDescription)
         }
         if let profileSave {
@@ -117,13 +122,14 @@ extension MlxCommand {
         if profileShow {
             struct Preview: Encodable {
                 let profile: String
+                let managed: Bool
                 let model: String
                 let approximate: Bool
                 let settings: AFMInferenceProfile.Plan
             }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            let preview = Preview(profile: name, model: modelID, approximate: plan.approximate, settings: plan)
+            let preview = Preview(profile: name, managed: !unmanaged, model: modelID, approximate: plan.approximate, settings: plan)
             print(String(decoding: try encoder.encode(preview), as: UTF8.self))
             return nil
         }
@@ -133,6 +139,7 @@ extension MlxCommand {
             for (key, value) in plan.environment {
                 guard setenv(key, value, 1) == 0 else { throw ValidationError("Could not configure \(key)") }
             }
+            inferenceProfile = name
             kvBits = plan.kvBits
             disablePrefixCaching = !plan.prefixCaching
             prefillStepSize = plan.prefillStepSize

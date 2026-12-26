@@ -570,7 +570,7 @@ struct MlxCommand: ParsableCommand {
     var mtpDepth: Int { requestedMTPDepth ?? 1 }
 
     #if AFM_INFERENCE_PROFILES
-    @Option(name: .customLong("profile"), help: "Execution preset: quality, balanced (default), speed, pick, or a saved name. Speed may approximate DeepSeek prefill.")
+    @Option(name: .customLong("profile"), help: "Execution preset: quality, balanced, speed, pick, or a saved name. Omit to use the saved choice or manual defaults. Speed may approximate DeepSeek prefill.")
     var inferenceProfile: String?
 
     @Flag(name: .customLong("profile-list"), help: "List built-in and saved inference profiles and exit")
@@ -666,6 +666,9 @@ struct MlxCommand: ParsableCommand {
 
     mutating func run() throws {
         #if AFM_INFERENCE_PROFILES
+        guard [profileList, profileShow, profileSave != nil, profileDefault].filter({ $0 }).count <= 1 else {
+            throw ValidationError("Choose one profile management action")
+        }
         if profileList {
             print(try AFMInferenceProfileStore.commandStore.names().joined(separator: "\n"))
             return
@@ -828,7 +831,7 @@ struct MlxCommand: ParsableCommand {
         // the stable boundary consumed by the patched mlx-swift-lm package.
         setenv("AFM_MLX_KERNELS", kernelEngine.rawValue, 1)
         if verbose {
-            print("Selected MLX kernel engine: \(kernelEngine.rawValue)")
+            fputs("Selected MLX kernel engine: \(kernelEngine.rawValue)\n", stderr)
         }
 
         let resolver = MLXCacheResolver()
@@ -918,6 +921,9 @@ struct MlxCommand: ParsableCommand {
         #endif
         let resolvedModel = try resolveRemoteDwarfStarModelIfNeeded(rawModel)
         let runtimeBackend = try resolveRuntimeBackend(model: resolvedModel)
+        // Evaluation owns its serial engine. Only a user-requested server
+        // concurrency option conflicts with --eval and --bench.
+        let explicitConcurrency = concurrent
         let profileControls: InferenceProfileControls?
         #if AFM_INFERENCE_PROFILES
         if runtimeBackend == .mlx {
@@ -945,7 +951,7 @@ struct MlxCommand: ParsableCommand {
             }
             guard singlePrompt == nil, media.isEmpty, !webui, !openclawConfig,
                   telegramBotToken == nil, telegramAllow == nil,
-                  toolsJson == nil, !raw, !json, concurrent == nil,
+                  toolsJson == nil, !raw, !json, explicitConcurrency == nil,
                   !tui, !noAltScreen, maxKVSize == nil else {
                 throw ValidationError(
                     "--eval cannot be combined with -s, --media, --webui, Telegram, " +

@@ -14,12 +14,20 @@ let foundationModels27Dependencies: [Target.Dependency] = [
 let dwarfStarFoundationModelsDependencies: [Target.Dependency] = [
     .product(name: "AFMKitFoundationModelsDwarfStar", package: "AFMKit")
 ]
-// The frozen 0.1.24 SDK predates inference profiles. Paired development
-// enables them when the local workspace supplies the new SDK surface.
+let afmKitRelease: (url: String, exact: Version) = (
+    url: "https://github.com/scouzi1966/AFMKit.git",
+    exact: "0.1.24"
+)
+// Releases through 0.1.25 lack profiles. A new pin must compile the
+// integration and pass the installed-binary checks before it can ship.
 let profileSettings: [SwiftSetting] = {
-    guard let root = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WORKSPACE_PATH"],
-          FileManager.default.fileExists(atPath: root + "/Packages/AFMKitMLX/Sources/AFMKitMLX/AFMInferenceProfile.swift")
-    else { return [] }
+    if let root = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WORKSPACE_PATH"],
+       !root.isEmpty {
+        let source = root + "/Packages/AFMKitMLX/Sources/AFMKitMLX/AFMInferenceProfile.swift"
+        guard FileManager.default.fileExists(atPath: source) else { return [] }
+    } else if afmKitRelease.exact <= "0.1.25" {
+        return []
+    }
     return [.define("AFM_INFERENCE_PROFILES")]
 }()
 let afmKitDependency: Package.Dependency
@@ -30,10 +38,7 @@ if let localAFMKitPath = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WO
     afmKitDependency = .package(name: "AFMKit", path: localAFMKitPath)
 } else {
     // All providers use the same stable release, including the Muse serving adapter.
-    afmKitDependency = .package(
-        url: "https://github.com/scouzi1966/AFMKit.git",
-        exact: "0.1.24"
-    )
+    afmKitDependency = .package(url: afmKitRelease.url, exact: afmKitRelease.exact)
 }
 
 let package = Package(

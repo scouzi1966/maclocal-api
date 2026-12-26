@@ -4,7 +4,7 @@ Profiles choose how AFM runs a checkpoint. They leave reasoning effort, sampling
 
 ## Build and try the paired development version
 
-AFM 0.9.22 and the pinned AFMKit 0.1.24 predate profiles. For this development branch use the matching AFMKit checkout.
+AFM 0.9.22 and the pinned AFMKit 0.1.24 predate profiles. For this development branch use the matching AFMKit checkout. Before merging for release, pin a published SDK that includes profiles. The release gate checks the installed CLI with isolated preferences.
 
 ```bash
 MACLOCAL_AFMKIT_PATH=/path/to/AFMKit Scripts/swiftpm-reliable.sh build -c release --product afm
@@ -27,7 +27,7 @@ In terminal chat, use `--profile pick --tui` to select before loading. Type `/pr
 | balanced | Ordinary decode | Ordinary, or depth 3 with an explicitly supplied local assistant on M3 Ultra | Full prefill |
 | speed | Ordinary decode | Ordinary, or experimental depth 7 with the local assistant on M3 Ultra | Experimental bounded prefill on eligible M3 Ultra systems |
 
-Balanced is the default policy. An explicit `--profile` wins over a saved preference. Explicit execution flags override inherited values, subject to validation. Launching without any selected profile preserves manual runtime tuning. All profiles retain automatic architecture-specific kernel optimizations.
+With no saved preference or explicit selection, AFM preserves CLI defaults and manual tuning. The UI labels this baseline Balanced. Check `managed: false` in `--profile-show` JSON. Explicit Balanced is a managed preset and can set additional model-specific controls. For example, a local Muse assistant alone never activates speculation in an unmanaged launch. An explicit `--profile` wins over a saved preference. Explicit execution flags override inherited values, subject to validation. All profiles retain automatic architecture-specific kernel optimizations.
 
 **DeepSeek Speed can change answers.** It needs the original checkpoint layout and a Metal recommended working set of at least 336 GiB. The preset enables depth-5 DSpark, batched decode for up to eight clients, and prefill steps up to 8,192 tokens. Later decoder layers process only the tail of a fresh prompt. The default full path uses steps up to 512 tokens and one client. Both paths disable prefix caching. Remove manual AFM_V41 overrides before using a named profile. Speed does not turn thinking off. The benchmark also used `--no-think` explicitly.
 

@@ -13,9 +13,9 @@ def verify(binary, root, deepseek_config, smoke_model):
     env = dict(os.environ, AFM_PROFILE_DIR=str(prefs), HF_HUB_OFFLINE="1")
     env = {k: v for k, v in env.items() if not k.startswith("AFM_V41_")}
 
-    def run(*args, ok=True, extra=None):
+    def run(*args, ok=True, extra=None, cwd=None):
         result = subprocess.run([binary, "mlx", *args], env={**env, **(extra or {})},
-                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+                                cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
         assert (result.returncode == 0) == ok, (args, result.stderr, result.stdout)
         return result.stdout
 
@@ -35,7 +35,30 @@ def verify(binary, root, deepseek_config, smoke_model):
     ds = model("d", "deepseek_v41", 40, 5120, 129280)
     fake = model("DeepSeek-V4.1-Flash-1214", "unknown", 40, 5120, 129280)
     assert run("--profile-list").splitlines() == ["quality", "balanced", "speed"]
-    assert preview(qwen)["profile"] == "balanced"
+    run("--profile-list", "--profile-save", "discarded", ok=False)
+    baseline = preview(qwen, "-v")
+    assert baseline["profile"] == "balanced" and not baseline["managed"]
+    assert preview(qwen, "--profile", "balanced")["managed"]
+    assistant = root / "draft"
+    assistant.mkdir()
+    (assistant / "config.json").write_text('{"architectures":["DFlash2DraftModel"]}')
+    draft = ["--mtp-model", str(assistant)]
+    assert not preview(muse, *draft)["settings"]["mtp"]
+    assert preview(muse, "--mtp", *draft)["settings"]["mtpDepth"] == 1
+    run("-m", str(fake), "--profile-show", "--profile", "quality",
+        extra={"AFM_V41_CED_PREFILL": "1"}, ok=False)
+    # Local identifiers and saved assistant paths must survive a cwd change.
+    for parent in [root / "a", root / "b"]:
+        (parent / "models").mkdir(parents=True)
+        (parent / "models" / "m").symlink_to(muse if parent.name == "a" else qwen)
+    run("-m", "models/m", "--profile", "balanced", "--mtp", "--mtp-model",
+        "../draft", "--profile-save", "relative", cwd=root / "a")
+    assert json.loads((prefs / "relative.json").read_text())["assistant"] == str(assistant.resolve())
+    run("-m", "./models/m", "--profile", "quality", "--profile-default", cwd=root / "a")
+    assert preview(muse)["profile"] == "quality"
+    other = json.loads(run("-m", "./models/m", "--profile-show", cwd=root / "b"))
+    assert other["settings"]["family"] == "qwen4" and not other["managed"]
+    run("-m", str(muse), "--profile", "balanced", "--profile-default")
     assert not preview(qwen, "--profile", "speed")["settings"]["mtp"]
     assert not preview(muse, "--profile", "speed")["settings"]["mtp"]
     assert not preview(fake, "--profile", "speed")["approximate"]
