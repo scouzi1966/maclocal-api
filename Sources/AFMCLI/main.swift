@@ -569,7 +569,6 @@ struct MlxCommand: ParsableCommand {
     var requestedMTPDepth: Int?
     var mtpDepth: Int { requestedMTPDepth ?? 1 }
 
-    #if AFM_INFERENCE_PROFILES
     @Option(name: .customLong("profile"), help: "Execution preset: quality, balanced, speed, pick, or a saved name. Omit to use the saved choice or manual defaults. Speed may approximate DeepSeek prefill.")
     var inferenceProfile: String?
 
@@ -584,7 +583,6 @@ struct MlxCommand: ParsableCommand {
 
     @Flag(name: .customLong("profile-default"), help: "Remember the selected profile for this model and exit")
     var profileDefault = false
-    #endif
 
     @Option(name: .customLong("qwen-mtp-profile"), help: "Qwen Next MTP tuning profile: throughput-v1, throughput-v2 or off. Overrides AFM_QWEN_MTP_PROFILE; individual tuning overrides remain effective. Use with --mtp.")
     var qwenMTPProfile: QwenMTPCLIProfile?
@@ -665,7 +663,6 @@ struct MlxCommand: ParsableCommand {
     var helpJson: Bool = false
 
     mutating func run() throws {
-        #if AFM_INFERENCE_PROFILES
         guard [profileList, profileShow, profileSave != nil, profileDefault].filter({ $0 }).count <= 1 else {
             throw ValidationError("Choose one profile management action")
         }
@@ -673,7 +670,6 @@ struct MlxCommand: ParsableCommand {
             print(try AFMInferenceProfileStore.commandStore.names().joined(separator: "\n"))
             return
         }
-        #endif
         if let kvEviction {
             switch kvEviction {
             case "none":
@@ -914,32 +910,22 @@ struct MlxCommand: ParsableCommand {
             throw ExitCode.failure
         }
 
-        #if AFM_INFERENCE_PROFILES
         if (profileShow || profileSave != nil || profileDefault || inferenceProfile != nil) && mlxRuntime != .mlx {
             throw ValidationError("Inference profiles require the native MLX runtime")
         }
-        #endif
         let resolvedInput = try resolveRemoteDwarfStarModelIfNeeded(rawModel)
         let runtimeBackend = try resolveRuntimeBackend(model: resolvedInput)
-        #if AFM_INFERENCE_PROFILES
         let resolvedModel = runtimeBackend == .mlx ? Self.profileModelID(resolvedInput) : resolvedInput
-        #else
-        let resolvedModel = resolvedInput
-        #endif
         // Evaluation owns its serial engine. Only a user-requested server
         // concurrency option conflicts with --eval and --bench.
         let explicitConcurrency = concurrent
         let profileControls: InferenceProfileControls?
-        #if AFM_INFERENCE_PROFILES
         if runtimeBackend == .mlx {
             profileControls = try configureInferenceProfile(modelID: resolvedModel, store: modelStore)
             if profileShow || profileSave != nil || profileDefault { return }
         } else {
             profileControls = nil
         }
-        #else
-        profileControls = nil
-        #endif
         if let capturePath = gpuCapture {
             // Remove existing .gputrace at path (Metal requires it not to exist)
             let fm = FileManager.default

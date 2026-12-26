@@ -2,12 +2,12 @@
 
 Profiles choose how AFM runs a checkpoint. They leave reasoning effort, sampling, output length and context size under the caller's control. The current implementation supports the native MLX backend. A new selection takes effect when you restart AFM. It never unloads a model during a conversation.
 
-## Build and try the paired development version
+## Build and try profiles
 
-AFM 0.9.22 and the pinned AFMKit 0.1.24 predate profiles. For this development branch use the matching AFMKit checkout. Before merging for release, pin a published SDK that includes profiles. The release gate checks the installed CLI with isolated preferences.
+This checkout pins AFMKit 0.1.26. The released AFM 0.9.22 predates profiles. Check `afm mlx --profile-list` before using a different binary.
 
 ```bash
-MACLOCAL_AFMKIT_PATH=/path/to/AFMKit Scripts/swiftpm-reliable.sh build -c release --product afm
+Scripts/swiftpm-reliable.sh build -c release --product afm
 AFM=.build/release/afm
 MODEL=mlx-community/Qwen4-35B-A3B-4bit
 "$AFM" mlx --profile-list

@@ -14,22 +14,6 @@ let foundationModels27Dependencies: [Target.Dependency] = [
 let dwarfStarFoundationModelsDependencies: [Target.Dependency] = [
     .product(name: "AFMKitFoundationModelsDwarfStar", package: "AFMKit")
 ]
-let afmKitRelease: (url: String, exact: Version) = (
-    url: "https://github.com/scouzi1966/AFMKit.git",
-    exact: "0.1.24"
-)
-// Releases through 0.1.25 lack profiles. A new pin must compile the
-// integration and pass the installed-binary checks before it can ship.
-let profileSettings: [SwiftSetting] = {
-    if let root = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WORKSPACE_PATH"],
-       !root.isEmpty {
-        let source = root + "/Packages/AFMKitMLX/Sources/AFMKitMLX/AFMInferenceProfile.swift"
-        guard FileManager.default.fileExists(atPath: source) else { return [] }
-    } else if afmKitRelease.exact <= "0.1.25" {
-        return []
-    }
-    return [.define("AFM_INFERENCE_PROFILES")]
-}()
 let afmKitDependency: Package.Dependency
 if let localAFMKitPath = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WORKSPACE_PATH"],
    !localAFMKitPath.isEmpty {
@@ -38,7 +22,10 @@ if let localAFMKitPath = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WO
     afmKitDependency = .package(name: "AFMKit", path: localAFMKitPath)
 } else {
     // All providers use the same stable release, including the Muse serving adapter.
-    afmKitDependency = .package(url: afmKitRelease.url, exact: afmKitRelease.exact)
+    afmKitDependency = .package(
+        url: "https://github.com/scouzi1966/AFMKit.git",
+        exact: "0.1.26"
+    )
 }
 
 let package = Package(
@@ -313,7 +300,7 @@ let package = Package(
                 // Embedded into the binary's __TEXT,__info_plist section via linker flags below.
                 "Info.plist"
             ],
-            swiftSettings: profileSettings + [
+            swiftSettings: [
                 // Xcode 27 Beta 3 reports a false circular reference when this
                 // two-file CLI target is compiled with whole-module/Cross-
                 // module optimization. Runtime libraries retain their Release

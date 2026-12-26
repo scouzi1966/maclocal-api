@@ -1,4 +1,3 @@
-#if AFM_INFERENCE_PROFILES
 import AFMKit
 import AFMKitMLX
 import ArgumentParser
@@ -183,4 +182,3 @@ extension MlxCommand {
         }
     }
 }
-#endif

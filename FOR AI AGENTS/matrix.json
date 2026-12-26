@@ -1,7 +1,7 @@
 {
   "format": 1,
   "afm": "v0.9.22",
-  "afmkit": "0.1.24",
+  "afmkit": "0.1.26",
   "scope": "Public command declarations, explicit HTTP registrations and terminal switches. See support.json for capabilities.",
   "conventions": {
     "default": "Parser value. Null means required or omitted. Check required, note, constraints and runtime.",
@@ -33,7 +33,7 @@
           "required": false,
           "default": null,
           "help": "Run a single prompt without starting the server",
-          "source": "Sources/AFMCLI/main.swift:2196"
+          "source": "Sources/AFMCLI/main.swift:2237"
         },
         {
           "names": [
@@ -45,7 +45,7 @@
           "required": false,
           "default": "You are a helpful assistant",
           "help": "Custom instructions for the AI assistant",
-          "source": "Sources/AFMCLI/main.swift:2199"
+          "source": "Sources/AFMCLI/main.swift:2240"
         },
         {
           "names": [
@@ -57,7 +57,7 @@
           "required": false,
           "default": false,
           "help": "Enable verbose logging",
-          "source": "Sources/AFMCLI/main.swift:2202"
+          "source": "Sources/AFMCLI/main.swift:2243"
         },
         {
           "names": [
@@ -69,7 +69,7 @@
           "required": false,
           "default": false,
           "help": "Enable very verbose logging (full requests/responses and all parameters)",
-          "source": "Sources/AFMCLI/main.swift:2205"
+          "source": "Sources/AFMCLI/main.swift:2246"
         },
         {
           "names": [
@@ -80,7 +80,7 @@
           "required": false,
           "default": false,
           "help": "Disable streaming responses (streaming is enabled by default)",
-          "source": "Sources/AFMCLI/main.swift:2208"
+          "source": "Sources/AFMCLI/main.swift:2249"
         },
         {
           "names": [
@@ -91,7 +91,7 @@
           "required": false,
           "default": 600,
           "help": "Maximum chat-shaped requests per client in each rate-limit window (0 disables; default: 600)",
-          "source": "Sources/AFMCLI/main.swift:2211"
+          "source": "Sources/AFMCLI/main.swift:2252"
         },
         {
           "names": [
@@ -102,7 +102,7 @@
           "required": false,
           "default": 60,
           "help": "Rate-limit window in seconds (default: 60)",
-          "source": "Sources/AFMCLI/main.swift:2214"
+          "source": "Sources/AFMCLI/main.swift:2255"
         },
         {
           "names": [
@@ -114,7 +114,7 @@
           "required": false,
           "default": null,
           "help": "Path to a .fmadapter file for LoRA adapter fine-tuning",
-          "source": "Sources/AFMCLI/main.swift:2217"
+          "source": "Sources/AFMCLI/main.swift:2258"
         },
         {
           "names": [
@@ -126,7 +126,7 @@
           "required": false,
           "default": null,
           "help": "Port to run server on (default: 9999, falls back to ephemeral if busy)",
-          "source": "Sources/AFMCLI/main.swift:2220",
+          "source": "Sources/AFMCLI/main.swift:2261",
           "note": "Main server prefers 9999 and can fall back to an ephemeral port if unspecified."
         },
         {
@@ -139,7 +139,7 @@
           "required": false,
           "default": "127.0.0.1",
           "help": "Hostname to bind server to",
-          "source": "Sources/AFMCLI/main.swift:2223"
+          "source": "Sources/AFMCLI/main.swift:2264"
         },
         {
           "names": [
@@ -151,7 +151,7 @@
           "required": false,
           "default": null,
           "help": "Temperature for response generation (0.0-1.0)",
-          "source": "Sources/AFMCLI/main.swift:2226"
+          "source": "Sources/AFMCLI/main.swift:2267"
         },
         {
           "names": [
@@ -163,7 +163,7 @@
           "required": false,
           "default": null,
           "help": "Sampling mode: 'greedy', 'random', 'random:top-p=<0.0-1.0>', 'random:top-k=<int>', with optional ':seed=<int>'",
-          "source": "Sources/AFMCLI/main.swift:2229"
+          "source": "Sources/AFMCLI/main.swift:2270"
         },
         {
           "names": [
@@ -175,7 +175,7 @@
           "required": false,
           "default": false,
           "help": "Permissive guardrails for unsafe or inappropriate responses",
-          "source": "Sources/AFMCLI/main.swift:2232"
+          "source": "Sources/AFMCLI/main.swift:2273"
         },
         {
           "names": [
@@ -187,7 +187,7 @@
           "required": false,
           "default": false,
           "help": "Enable webui and open in default browser",
-          "source": "Sources/AFMCLI/main.swift:2235"
+          "source": "Sources/AFMCLI/main.swift:2276"
         },
         {
           "names": [
@@ -198,7 +198,7 @@
           "required": false,
           "default": false,
           "help": "Run the advanced native terminal chat UI",
-          "source": "Sources/AFMCLI/main.swift:2238"
+          "source": "Sources/AFMCLI/main.swift:2279"
         },
         {
           "names": [
@@ -209,7 +209,7 @@
           "required": false,
           "default": false,
           "help": "Disable alternate-screen overlays and keep the TUI inline",
-          "source": "Sources/AFMCLI/main.swift:2241"
+          "source": "Sources/AFMCLI/main.swift:2282"
         },
         {
           "names": [
@@ -220,7 +220,7 @@
           "required": false,
           "default": null,
           "help": "Telegram bot token for remote AFM access",
-          "source": "Sources/AFMCLI/main.swift:2244"
+          "source": "Sources/AFMCLI/main.swift:2285"
         },
         {
           "names": [
@@ -231,7 +231,7 @@
           "required": false,
           "default": null,
           "help": "Enable Telegram bridge with a comma-separated allowlist of Telegram numeric user IDs",
-          "source": "Sources/AFMCLI/main.swift:2247"
+          "source": "Sources/AFMCLI/main.swift:2288"
         },
         {
           "names": [
@@ -242,7 +242,7 @@
           "required": false,
           "default": null,
           "help": "Telegram reply format: markdown, plain, or html (default: markdown)",
-          "source": "Sources/AFMCLI/main.swift:2250"
+          "source": "Sources/AFMCLI/main.swift:2291"
         },
         {
           "names": [
@@ -253,7 +253,7 @@
           "required": false,
           "default": null,
           "help": "Require a specific prefix for Telegram messages, for example '/afm' (default: no prefix required)",
-          "source": "Sources/AFMCLI/main.swift:2253"
+          "source": "Sources/AFMCLI/main.swift:2294"
         },
         {
           "names": [
@@ -265,7 +265,7 @@
           "required": false,
           "default": false,
           "help": "Enable API gateway mode: discover and proxy to local LLM backends (Ollama, LM Studio, Jan, etc.)",
-          "source": "Sources/AFMCLI/main.swift:2256"
+          "source": "Sources/AFMCLI/main.swift:2297"
         },
         {
           "names": [
@@ -276,7 +276,7 @@
           "required": false,
           "default": null,
           "help": "Constrain output to match a JSON schema (vLLM-compatible). Auto-disables thinking on reasoning models for deterministic output.",
-          "source": "Sources/AFMCLI/main.swift:2259"
+          "source": "Sources/AFMCLI/main.swift:2300"
         },
         {
           "names": [
@@ -287,7 +287,7 @@
           "required": false,
           "default": null,
           "help": "Stop sequences - comma-separated strings where generation should stop (e.g., '###,END')",
-          "source": "Sources/AFMCLI/main.swift:2262"
+          "source": "Sources/AFMCLI/main.swift:2303"
         },
         {
           "names": [
@@ -298,7 +298,7 @@
           "required": false,
           "default": "y",
           "help": "Pre-warm the model on server startup for faster first response (y/n, default: y)",
-          "source": "Sources/AFMCLI/main.swift:2265"
+          "source": "Sources/AFMCLI/main.swift:2306"
         },
         {
           "names": [
@@ -309,7 +309,7 @@
           "required": false,
           "default": false,
           "help": "Print machine-readable JSON capability card for AI agents and exit",
-          "source": "Sources/AFMCLI/main.swift:2268"
+          "source": "Sources/AFMCLI/main.swift:2309"
         }
       ]
     },
@@ -320,7 +320,7 @@
         "Use -m in automation. Bare IDs default to mlx-community. Use an absolute path to pin local assets.",
         "TUI requires interactive stdin and stdout. Exclude webui, single-prompt, Telegram, raw, json and openclaw-config. Gateway is invalid.",
         "Rate limit requests >= 0 and window > 0. Telegram requires interactive server mode.",
-        "Prefix caching defaults on. Explicit disable wins. MTP defaults off. No general inference profile selector.",
+        "Prefix caching defaults on. Explicit disable wins. MTP defaults off. Explicit --profile overrides a saved model preference. Otherwise use manual CLI defaults. Speed can approximate DeepSeek prefill.",
         "no-think overrides reasoning effort and template kwargs. Media requires a compatible model.",
         "Evaluation requires native MLX and excludes single-prompt, media, webui, openclaw-config, Telegram, tools-json, raw, json, concurrent, tui, no-alt-screen and max-kv-size.",
         "DwarfStar accepts text only. Exclude vlm, media, kv-bits, mtp, eagle3, repetition-penalty, presence-penalty and guided-json.",
@@ -940,9 +940,64 @@
           "kind": "option",
           "type": "Int",
           "required": false,
-          "default": 1,
+          "default": null,
           "help": "Maximum number of MTP draft tokens per verification cycle for supported model runtimes. Greater depth can reduce throughput when drafts are rejected; benchmark with your model and workload.",
           "source": "Sources/AFMCLI/main.swift:568"
+        },
+        {
+          "names": [
+            "--profile"
+          ],
+          "kind": "option",
+          "type": "String",
+          "required": false,
+          "default": null,
+          "help": "Execution preset: quality, balanced, speed, pick, or a saved name. Omit to use the saved choice or manual defaults. Speed may approximate DeepSeek prefill.",
+          "source": "Sources/AFMCLI/main.swift:572"
+        },
+        {
+          "names": [
+            "--profile-list"
+          ],
+          "kind": "flag",
+          "type": "Bool",
+          "required": false,
+          "default": false,
+          "help": "List built-in and saved inference profiles and exit",
+          "source": "Sources/AFMCLI/main.swift:575"
+        },
+        {
+          "names": [
+            "--profile-show"
+          ],
+          "kind": "flag",
+          "type": "Bool",
+          "required": false,
+          "default": false,
+          "help": "Show effective settings as JSON without loading weights and exit",
+          "source": "Sources/AFMCLI/main.swift:578"
+        },
+        {
+          "names": [
+            "--profile-save"
+          ],
+          "kind": "option",
+          "type": "String",
+          "required": false,
+          "default": null,
+          "help": "Save a model-specific editable JSON copy under ~/.afm/profiles and exit",
+          "source": "Sources/AFMCLI/main.swift:581"
+        },
+        {
+          "names": [
+            "--profile-default"
+          ],
+          "kind": "flag",
+          "type": "Bool",
+          "required": false,
+          "default": false,
+          "help": "Remember the selected profile for this model and exit",
+          "source": "Sources/AFMCLI/main.swift:584"
         },
         {
           "names": [
@@ -953,7 +1008,7 @@
           "required": false,
           "default": null,
           "help": "Qwen Next MTP tuning profile: throughput-v1, throughput-v2 or off. Overrides AFM_QWEN_MTP_PROFILE; individual tuning overrides remain effective. Use with --mtp.",
-          "source": "Sources/AFMCLI/main.swift:571",
+          "source": "Sources/AFMCLI/main.swift:587",
           "note": "CLI overrides AFM_QWEN_MTP_PROFILE. off, throughput-v1, throughput-v2. Set depth separately."
         },
         {
@@ -965,7 +1020,7 @@
           "required": false,
           "default": null,
           "help": "Override the MTP head with a Hugging Face repo, local directory, or .safetensors file. Muse requires a local assistant directory.",
-          "source": "Sources/AFMCLI/main.swift:574"
+          "source": "Sources/AFMCLI/main.swift:590"
         },
         {
           "names": [
@@ -976,7 +1031,7 @@
           "required": false,
           "default": null,
           "help": "DwarfStar DSpark support GGUF. Supplying it enables greedy speculative decoding.",
-          "source": "Sources/AFMCLI/main.swift:577"
+          "source": "Sources/AFMCLI/main.swift:593"
         },
         {
           "names": [
@@ -987,7 +1042,7 @@
           "required": false,
           "default": 5,
           "help": "Maximum DSpark speculative tokens per cycle (1...16, default: 5).",
-          "source": "Sources/AFMCLI/main.swift:580"
+          "source": "Sources/AFMCLI/main.swift:596"
         },
         {
           "names": [
@@ -998,7 +1053,7 @@
           "required": false,
           "default": 0.7,
           "help": "DSpark confidence-pruning threshold (0...1, default: 0.7).",
-          "source": "Sources/AFMCLI/main.swift:583"
+          "source": "Sources/AFMCLI/main.swift:599"
         },
         {
           "names": [
@@ -1009,7 +1064,7 @@
           "required": false,
           "default": false,
           "help": "Load DSpark support but keep target-only decoding for correctness comparisons.",
-          "source": "Sources/AFMCLI/main.swift:586"
+          "source": "Sources/AFMCLI/main.swift:602"
         },
         {
           "names": [
@@ -1020,7 +1075,7 @@
           "required": false,
           "default": null,
           "help": "Enable EAGLE3 speculative decoding for a dense Gemma4 verifier. Pass the drafter directory (config.json + safetensors). Faster decode, quality-preserving (near-greedy output). No-op if the verifier is not a dense Gemma4 text model.",
-          "source": "Sources/AFMCLI/main.swift:589"
+          "source": "Sources/AFMCLI/main.swift:605"
         },
         {
           "names": [
@@ -1031,7 +1086,7 @@
           "required": false,
           "default": null,
           "help": "Write cache timing profile records as JSONL to this file",
-          "source": "Sources/AFMCLI/main.swift:592"
+          "source": "Sources/AFMCLI/main.swift:608"
         },
         {
           "names": [
@@ -1042,7 +1097,7 @@
           "required": false,
           "default": false,
           "help": "Enable grammar-constrained decoding engine. When active, API requests with strict: true on tools or response_format.json_schema use xgrammar for token-level enforcement. Without this flag, strict: true is silently downgraded to best-effort.",
-          "source": "Sources/AFMCLI/main.swift:595"
+          "source": "Sources/AFMCLI/main.swift:611"
         },
         {
           "names": [
@@ -1054,7 +1109,7 @@
           "required": false,
           "default": false,
           "help": "Disable thinking/reasoning when supported. Overrides --reasoning-effort and chat-template kwargs; for Muse, requests the lowest reasoning strength.",
-          "source": "Sources/AFMCLI/main.swift:598"
+          "source": "Sources/AFMCLI/main.swift:614"
         },
         {
           "names": [
@@ -1065,7 +1120,7 @@
           "required": false,
           "default": null,
           "help": "Reasoning effort for compatible models: low, medium, high, xhigh, or max. Muse Glimmer 1.5 maps max to xhigh.",
-          "source": "Sources/AFMCLI/main.swift:601"
+          "source": "Sources/AFMCLI/main.swift:617"
         },
         {
           "names": [
@@ -1076,7 +1131,7 @@
           "required": false,
           "default": null,
           "help": "Max concurrent requests (enables batch mode; 0 or 1 reverts to serial)",
-          "source": "Sources/AFMCLI/main.swift:607",
+          "source": "Sources/AFMCLI/main.swift:623",
           "note": "Default serial. Greater than 1 requests batching on eligible MLX paths."
         },
         {
@@ -1088,7 +1143,7 @@
           "required": false,
           "default": null,
           "help": "Capture a Metal GPU trace to the given path (e.g. /tmp/afm-trace.gputrace). Opens in Xcode for per-kernel analysis. Auto-limits to 5 tokens to keep trace small.",
-          "source": "Sources/AFMCLI/main.swift:610",
+          "source": "Sources/AFMCLI/main.swift:626",
           "note": "An existing target is removed. Use a unique path."
         },
         {
@@ -1100,7 +1155,7 @@
           "required": false,
           "default": null,
           "help": "Record a Metal System Trace for N seconds using Instruments xctrace (e.g. --gpu-trace 10). Lightweight per-kernel GPU timing without massive trace files. Output: /tmp/afm-metal.trace",
-          "source": "Sources/AFMCLI/main.swift:613",
+          "source": "Sources/AFMCLI/main.swift:629",
           "note": "Duration must be >= 1 second."
         },
         {
@@ -1112,7 +1167,7 @@
           "required": false,
           "default": false,
           "help": "Print per-request GPU profiling stats: device info, memory snapshots, bandwidth estimates, peak memory",
-          "source": "Sources/AFMCLI/main.swift:616"
+          "source": "Sources/AFMCLI/main.swift:632"
         },
         {
           "names": [
@@ -1123,7 +1178,7 @@
           "required": false,
           "default": false,
           "help": "Also sample DRAM bandwidth via mactop after inference (adds ~5s). Implies --gpu-profile. Requires: brew install mactop",
-          "source": "Sources/AFMCLI/main.swift:619"
+          "source": "Sources/AFMCLI/main.swift:635"
         },
         {
           "names": [
@@ -1134,7 +1189,7 @@
           "required": false,
           "default": false,
           "help": "Print OpenClaw provider config JSON and exit",
-          "source": "Sources/AFMCLI/main.swift:622"
+          "source": "Sources/AFMCLI/main.swift:638"
         },
         {
           "names": [
@@ -1145,7 +1200,7 @@
           "required": false,
           "default": false,
           "help": "Run the bundled comprehensive local model evaluation and open its HTML report",
-          "source": "Sources/AFMCLI/main.swift:625"
+          "source": "Sources/AFMCLI/main.swift:641"
         },
         {
           "names": [
@@ -1156,7 +1211,7 @@
           "required": false,
           "default": false,
           "help": "Alias for --eval",
-          "source": "Sources/AFMCLI/main.swift:628"
+          "source": "Sources/AFMCLI/main.swift:644"
         },
         {
           "names": [
@@ -1167,7 +1222,7 @@
           "required": false,
           "default": [],
           "help": "Bundled/custom evaluation suite name; repeat to run multiple suites (implies --eval)",
-          "source": "Sources/AFMCLI/main.swift:631"
+          "source": "Sources/AFMCLI/main.swift:647"
         },
         {
           "names": [
@@ -1178,7 +1233,7 @@
           "required": false,
           "default": false,
           "help": "List bundled and ~/.afm/evals custom suites, then exit",
-          "source": "Sources/AFMCLI/main.swift:634"
+          "source": "Sources/AFMCLI/main.swift:650"
         },
         {
           "names": [
@@ -1189,7 +1244,7 @@
           "required": false,
           "default": null,
           "help": "Create a safe example suite at ~/.afm/evals/<name>.json, then exit",
-          "source": "Sources/AFMCLI/main.swift:637"
+          "source": "Sources/AFMCLI/main.swift:653"
         },
         {
           "names": [
@@ -1200,7 +1255,7 @@
           "required": false,
           "default": null,
           "help": "Validate a suite name or JSON file, then exit",
-          "source": "Sources/AFMCLI/main.swift:640"
+          "source": "Sources/AFMCLI/main.swift:656"
         },
         {
           "names": [
@@ -1211,7 +1266,7 @@
           "required": false,
           "default": false,
           "help": "Do not open the generated evaluation HTML report",
-          "source": "Sources/AFMCLI/main.swift:643"
+          "source": "Sources/AFMCLI/main.swift:659"
         },
         {
           "names": [
@@ -1222,7 +1277,7 @@
           "required": false,
           "default": false,
           "help": "Print machine-readable JSON capability card for AI agents and exit",
-          "source": "Sources/AFMCLI/main.swift:646"
+          "source": "Sources/AFMCLI/main.swift:662"
         }
       ]
     },
@@ -2087,6 +2142,7 @@
     "/?",
     "/new",
     "/clear",
+    "/profile",
     "/status",
     "/reasoning",
     "/scroll",
@@ -2126,7 +2182,7 @@
       "gate": "main+embed",
       "purpose": "Liveness JSON. Use afm --version for binary identity.",
       "source": [
-        "Sources/AFMServer/Server.swift:743",
+        "Sources/AFMServer/Server.swift:745",
         "Sources/AFMCLI/EmbeddingsCommand.swift:209"
       ]
     },
@@ -2136,7 +2192,7 @@
       "gate": "main+embed",
       "purpose": "Discover model IDs. Main includes auxiliary services.",
       "source": [
-        "Sources/AFMServer/Server.swift:907",
+        "Sources/AFMServer/Server.swift:936",
         "Sources/AFMServer/Controllers/EmbeddingsController.swift:24"
       ]
     },
@@ -2146,7 +2202,7 @@
       "gate": "main",
       "purpose": "Model and server properties for clients.",
       "source": [
-        "Sources/AFMServer/Server.swift:1192"
+        "Sources/AFMServer/Server.swift:1221"
       ]
     },
     {
@@ -2434,7 +2490,7 @@
       "gate": "main",
       "purpose": "Compatibility acknowledgement for already loaded model only.",
       "source": [
-        "Sources/AFMServer/Server.swift:995"
+        "Sources/AFMServer/Server.swift:1024"
       ],
       "collectLimit": "1mb"
     },
@@ -2444,7 +2500,7 @@
       "gate": "main",
       "purpose": "Fixed server model. Unloading is rejected.",
       "source": [
-        "Sources/AFMServer/Server.swift:995"
+        "Sources/AFMServer/Server.swift:1024"
       ],
       "collectLimit": "1mb"
     },
@@ -2454,8 +2510,27 @@
       "gate": "local-web",
       "purpose": "Local runtime details including paths. Sensitive.",
       "source": [
-        "Sources/AFMServer/Server.swift:754"
+        "Sources/AFMServer/Server.swift:756"
       ]
+    },
+    {
+      "method": "GET",
+      "path": "/afm/inference-profile",
+      "gate": "local-web",
+      "purpose": "Active settings and next-launch preference for native MLX.",
+      "source": [
+        "Sources/AFMServer/Server.swift:787"
+      ]
+    },
+    {
+      "method": "POST",
+      "path": "/afm/inference-profile",
+      "gate": "local-web",
+      "purpose": "Save a choice or copy for next launch. Requires same origin and X-AFM-Profile header.",
+      "source": [
+        "Sources/AFMServer/Server.swift:798"
+      ],
+      "collectLimit": "1kb"
     },
     {
       "method": "GET",
@@ -2463,7 +2538,7 @@
       "gate": "local-web",
       "purpose": "Local process launch description.",
       "source": [
-        "Sources/AFMServer/Server.swift:784"
+        "Sources/AFMServer/Server.swift:813"
       ]
     },
     {
@@ -2472,7 +2547,7 @@
       "gate": "local-web",
       "purpose": "Start a managed AFM child. Requires user authorization.",
       "source": [
-        "Sources/AFMServer/Server.swift:807"
+        "Sources/AFMServer/Server.swift:836"
       ],
       "collectLimit": "128kb"
     },
@@ -2482,7 +2557,7 @@
       "gate": "local-web",
       "purpose": "Managed process status.",
       "source": [
-        "Sources/AFMServer/Server.swift:848"
+        "Sources/AFMServer/Server.swift:877"
       ]
     },
     {
@@ -2491,7 +2566,7 @@
       "gate": "local-web",
       "purpose": "Sensitive process logs.",
       "source": [
-        "Sources/AFMServer/Server.swift:874"
+        "Sources/AFMServer/Server.swift:903"
       ]
     },
     {
@@ -2500,7 +2575,7 @@
       "gate": "local-web",
       "purpose": "Stop managed child only with authorization.",
       "source": [
-        "Sources/AFMServer/Server.swift:879"
+        "Sources/AFMServer/Server.swift:908"
       ]
     },
     {
@@ -2509,7 +2584,7 @@
       "gate": "web",
       "purpose": "Empty WebUI catalog. No shell tools.",
       "source": [
-        "Sources/AFMServer/Server.swift:1022"
+        "Sources/AFMServer/Server.swift:1051"
       ]
     },
     {
@@ -2518,7 +2593,7 @@
       "gate": "web",
       "purpose": "Empty catalog. No replay buffer.",
       "source": [
-        "Sources/AFMServer/Server.swift:1023"
+        "Sources/AFMServer/Server.swift:1052"
       ]
     },
     {
@@ -2527,7 +2602,7 @@
       "gate": "web",
       "purpose": "Cancel conversation using conv_id and X-AFM-Stream-Key.",
       "source": [
-        "Sources/AFMServer/Server.swift:1024"
+        "Sources/AFMServer/Server.swift:1053"
       ]
     },
     {
@@ -2536,7 +2611,7 @@
       "gate": "web-assets",
       "purpose": "WebUI entry page.",
       "source": [
-        "Sources/AFMServer/Server.swift:1271"
+        "Sources/AFMServer/Server.swift:1300"
       ]
     },
     {
@@ -2545,7 +2620,7 @@
       "gate": "web-assets",
       "purpose": "Static assets and SPA fallback with API exclusions.",
       "source": [
-        "Sources/AFMServer/Server.swift:1276"
+        "Sources/AFMServer/Server.swift:1305"
       ]
     },
     {

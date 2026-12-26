@@ -1,6 +1,6 @@
 {
   "afm": "v0.9.22",
-  "afmkit": "0.1.24",
+  "afmkit": "0.1.26",
   "scope": "Operational routing for this revision. Examples are representative. Omitted checkpoints are unclassified. Probe the selected model and exact quantization.",
   "states": {
     "yes": "This path exposes the capability. Verify assets, OS and resources.",
@@ -123,7 +123,7 @@
       "task": "Native MLX single-sequence text on original local snapshot",
       "args": ["--no-think", "--disable-prefix-caching", "--concurrent", "1", "--prefill-step-size", "512"],
       "notes": ["48 original shards, about 475 GiB storage, Metal recommended working set at least 290 GiB.", "32768 total tokens. No image, DSML, DSpark, prefix snapshots or converted quants.", "AFM_V41_CED_PREFILL=1 changes prompt processing and can change answers."],
-      "source": "https://github.com/scouzi1966/AFMKit/blob/v0.1.24/docs/DEEPSEEK_V41_FLASH.md"
+      "source": "https://github.com/scouzi1966/AFMKit/blob/v0.1.26/docs/DEEPSEEK_V41_FLASH.md"
     },
     {
       "family": "Dense Gemma4 text verifier",

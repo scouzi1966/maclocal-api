@@ -34,18 +34,7 @@ echo "[release-gate] Verifying custom-prefix install and uninstall"
 INSTALL_PREFIX="$PREFIX" \
   ./build.sh --stable --yes --no-clean --skip-submodules --skip-webui --install
 "$PREFIX/bin/afm" --version >/dev/null
-# The legacy dependency graph predates profiles. Any future pin must
-# include them in the actual installed binary, not just the paired build.
-sdk_version=$(python3 - <<'PYTHON'
-import json
-with open("Package.resolved") as lock:
-    pin = next(p for p in json.load(lock)["pins"] if p["identity"] == "afmkit")
-print(pin["state"]["version"])
-PYTHON
-)
-if [[ "$sdk_version" != 0.1.24 && "$sdk_version" != 0.1.25 ]]; then
-  python3 Scripts/test-inference-profiles.py --binary "$PREFIX/bin/afm"
-fi
+python3 Scripts/test-inference-profiles.py --binary "$PREFIX/bin/afm"
 Scripts/resolve-afmkit-resource.sh --metallib "$PREFIX/bin" >/dev/null
 printf 'unrelated\n' > "$PREFIX/bin/release-gate-unrelated"
 INSTALL_PREFIX="$PREFIX" Scripts/uninstall.sh
