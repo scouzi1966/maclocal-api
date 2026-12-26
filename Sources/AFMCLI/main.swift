@@ -1865,7 +1865,7 @@ struct MlxCommand: ParsableCommand {
         if dtype != nil { ignored.append("--dtype") }
         // --vlm is now functional, not ignored
         if !ignored.isEmpty {
-            print("Warning: accepted compatibility switches currently ignored: \(ignored.joined(separator: ", "))")
+            fputs("Warning: accepted compatibility switches currently ignored: \(ignored.joined(separator: ", "))\n", stderr)
         }
     }
 }

@@ -37,7 +37,8 @@ def verify(binary, root, deepseek_config, smoke_model):
     fake = model("DeepSeek-V4.1-Flash-1214", "unknown", 40, 5120, 129280)
     assert run("--profile-list").splitlines() == ["quality", "balanced", "speed"]
     run("--profile-list", "--profile-save", "discarded", ok=False)
-    baseline = preview(qwen, "-v")
+    baseline = preview(qwen, "-v", "--dtype", "float16", "--trust-remote-code",
+                       "--chat-template", "ignored", "--max-kv-size", "2048")
     assert baseline["profile"] == "balanced" and not baseline["managed"]
     assert preview(qwen, "--profile", "balanced")["managed"]
     assert json.loads(run("-m", "q", "--profile-show", cwd=root))["model"] == "mlx-community/q"
