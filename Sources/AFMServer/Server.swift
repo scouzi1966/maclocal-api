@@ -791,7 +791,7 @@ public class Server: @unchecked Sendable {
                 response.headers.add(name: .cacheControl, value: "no-store")
                 response.body = .init(data: try JSONSerialization.data(withJSONObject: [
                     "active": controls.name, "summary": controls.summary, "choices": try controls.choices(),
-                    "saved": try controls.saved() ?? "balanced"
+                    "saved": try controls.saved().map { $0 as Any } ?? NSNull()
                 ] as [String: Any]))
                 return response
             }
@@ -2231,12 +2231,16 @@ public class Server: @unchecked Sendable {
           if (!p || !Array.isArray(p.choices)) return;
           document.getElementById('afm-profile-current').textContent = 'Active · ' + p.active + ' · ' + p.summary;
           for (const name of p.choices) select.add(new Option(name, name));
-          select.value = p.choices.includes(p.saved) ? p.saved : p.active;
+          select.value = p.choices.includes(p.saved) ? p.saved : 'balanced';
           const editor = document.getElementById('afm-profile-copy');
           select.onchange = () => {
             note.textContent = 'Applies after restart. Speed may approximate DeepSeek prefill.';
           };
-          select.onchange();
+          if (p.saved == null) {
+            note.textContent = 'No saved profile. Restarting without --profile uses CLI defaults.';
+          } else {
+            select.onchange();
+          }
           async function persist(copy) {
             const submit = editor.querySelector('button');
             submit.disabled = true;

@@ -1097,7 +1097,13 @@ public final class AFMTerminalChat: @unchecked Sendable {
             let names = (try? profile.choices()) ?? []
             if pieces.count == 1 {
                 terminal.write("Active: \(profile.name) · \(profile.summary)\n")
-                terminal.write("Next launch: /profile <name> · \(names.joined(separator: ", "))\n")
+                do {
+                    let saved = try profile.saved() ?? "CLI defaults (no saved profile)"
+                    terminal.write("Next launch without --profile: \(saved)\n")
+                } catch {
+                    terminal.write("Could not read the saved profile.\n")
+                }
+                terminal.write("Set next launch: /profile <name> · \(names.joined(separator: ", "))\n")
                 terminal.write("Speed can approximate DeepSeek prefill. An explicit --profile overrides the saved choice.\n")
             } else if pieces.count == 2, names.contains(pieces[1]) {
                 do {
