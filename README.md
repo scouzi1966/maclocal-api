@@ -446,6 +446,8 @@ python3 Scripts/test-muse-glimmer.py --model /path/to/Muse-Glimmer-1.5-30B-MLX-4
 
 ## Performance controls
 
+[Inference profiles in the paired development build](docs/inference-profiles.md) cover Quality, Balanced, Speed and editable model-specific settings in the CLI, terminal chat and local WebUI.
+
 Defaults are a good starting point. Use these when the workload calls for them:
 
 ```bash

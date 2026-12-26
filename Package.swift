@@ -14,6 +14,14 @@ let foundationModels27Dependencies: [Target.Dependency] = [
 let dwarfStarFoundationModelsDependencies: [Target.Dependency] = [
     .product(name: "AFMKitFoundationModelsDwarfStar", package: "AFMKit")
 ]
+// The frozen 0.1.24 SDK predates inference profiles. Paired development
+// enables them when the local workspace supplies the new SDK surface.
+let profileSettings: [SwiftSetting] = {
+    guard let root = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WORKSPACE_PATH"],
+          FileManager.default.fileExists(atPath: root + "/Packages/AFMKitMLX/Sources/AFMKitMLX/AFMInferenceProfile.swift")
+    else { return [] }
+    return [.define("AFM_INFERENCE_PROFILES")]
+}()
 let afmKitDependency: Package.Dependency
 if let localAFMKitPath = ProcessInfo.processInfo.environment["MACLOCAL_AFMKIT_WORKSPACE_PATH"],
    !localAFMKitPath.isEmpty {
@@ -300,7 +308,7 @@ let package = Package(
                 // Embedded into the binary's __TEXT,__info_plist section via linker flags below.
                 "Info.plist"
             ],
-            swiftSettings: [
+            swiftSettings: profileSettings + [
                 // Xcode 27 Beta 3 reports a false circular reference when this
                 // two-file CLI target is compiled with whole-module/Cross-
                 // module optimization. Runtime libraries retain their Release

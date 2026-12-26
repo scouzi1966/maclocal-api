@@ -4,6 +4,18 @@ import XCTest
 @testable import AFMServer
 
 final class WebRuntimeControlTests: XCTestCase {
+    func testOnlyManagedRuntimesShowTheProfileEditor() {
+        let base = "<html><head></head><body><main></main></body></html>"
+        for enabled in [true, false] {
+            var html = base
+            Server.injectWebUI(into: &html, profilesEnabled: enabled)
+            for id in ["afm-profile", "afm-profile-select", "afm-profile-copy"] {
+                XCTAssertEqual(html.contains("id=\"\(id)\""), enabled)
+            }
+            XCTAssertFalse(html.contains("<!--AFM_PROFILE_CONTROLS-->"))
+        }
+    }
+
     func testWebUIGatewayPreservesAdvertisedContextAndFallsBackToTrainingWindow() throws {
         let payload = """
         {"data":[

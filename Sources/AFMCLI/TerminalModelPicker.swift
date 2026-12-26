@@ -25,7 +25,7 @@ func discoverAllModels(resolver: MLXCacheResolver) -> [CachedModelEntry] {
 nonisolated(unsafe) private var savedTermios = termios()
 nonisolated(unsafe) private var terminalModified = false
 
-func runInteractiveModelPicker(models: [CachedModelEntry]) -> String? {
+func runInteractiveModelPicker(models: [CachedModelEntry], profiles: Bool = false) -> String? {
     guard !models.isEmpty else { return nil }
 
     // Save terminal state and switch to raw mode
@@ -57,10 +57,15 @@ func runInteractiveModelPicker(models: [CachedModelEntry]) -> String? {
     }
 
     // Print banner
-    let s = models.count == 1 ? "" : "s"
-    print("\u{1B}[1;33mFound \(models.count) model\(s) cached locally (no download needed).\u{1B}[0m")
-    print("\u{1B}[1;33mSelect a model (\u{2191}\u{2193} navigate, Enter select, q quit):\u{1B}[0m\n")
+    if profiles {
+        print("Inference profile · Speed may approximate DeepSeek prefill.")
+        print("Select a profile (↑↓ navigate, Enter select, q quit):\n")
+    } else {
+        let s = models.count == 1 ? "" : "s"
+        print("\u{1B}[1;33mFound \(models.count) model\(s) cached locally (no download needed).\u{1B}[0m")
+        print("\u{1B}[1;33mSelect a model (\u{2191}\u{2193} navigate, Enter select, q quit):\u{1B}[0m\n")
 
+    }
     let headerLines = 3  // banner + instruction + blank
     let maxVisible = max(termHeight - headerLines - 1, 5)  // reserve 1 line for safety
     let visibleCount = min(models.count, maxVisible)

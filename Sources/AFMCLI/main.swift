@@ -565,8 +565,26 @@ struct MlxCommand: ParsableCommand {
     @Flag(name: .long, help: "Enable speculative decoding. Qwen can use an embedded or external head. Muse 1.5 needs a local assistant and temperature 0. Unsupported requests use ordinary decoding.")
     var mtp: Bool = false
 
-    @Option(name: .long, help: "Maximum number of MTP draft tokens per verification cycle for supported model runtimes. Greater depth can reduce throughput when drafts are rejected; benchmark with your model and workload.")
-    var mtpDepth: Int = 1
+    @Option(name: .customLong("mtp-depth"), help: "Maximum number of MTP draft tokens per verification cycle for supported model runtimes. Greater depth can reduce throughput when drafts are rejected; benchmark with your model and workload.")
+    var requestedMTPDepth: Int?
+    var mtpDepth: Int { requestedMTPDepth ?? 1 }
+
+    #if AFM_INFERENCE_PROFILES
+    @Option(name: .customLong("profile"), help: "Execution preset: quality, balanced (default), speed, pick, or a saved name. Speed may approximate DeepSeek prefill.")
+    var inferenceProfile: String?
+
+    @Flag(name: .customLong("profile-list"), help: "List built-in and saved inference profiles and exit")
+    var profileList = false
+
+    @Flag(name: .customLong("profile-show"), help: "Show effective settings as JSON without loading weights and exit")
+    var profileShow = false
+
+    @Option(name: .customLong("profile-save"), help: "Save a model-specific editable JSON copy under ~/.afm/profiles and exit")
+    var profileSave: String?
+
+    @Flag(name: .customLong("profile-default"), help: "Remember the selected profile for this model and exit")
+    var profileDefault = false
+    #endif
 
     @Option(name: .customLong("qwen-mtp-profile"), help: "Qwen Next MTP tuning profile: throughput-v1, throughput-v2 or off. Overrides AFM_QWEN_MTP_PROFILE; individual tuning overrides remain effective. Use with --mtp.")
     var qwenMTPProfile: QwenMTPCLIProfile?
@@ -646,7 +664,13 @@ struct MlxCommand: ParsableCommand {
     @Flag(name: .long, help: "Print machine-readable JSON capability card for AI agents and exit")
     var helpJson: Bool = false
 
-    func run() throws {
+    mutating func run() throws {
+        #if AFM_INFERENCE_PROFILES
+        if profileList {
+            print(try AFMInferenceProfileStore.commandStore.names().joined(separator: "\n"))
+            return
+        }
+        #endif
         if let kvEviction {
             switch kvEviction {
             case "none":
@@ -757,16 +781,8 @@ struct MlxCommand: ParsableCommand {
         }
 
         // GPU capture: set MTL_CAPTURE_ENABLED before Metal device is created
-        if let capturePath = gpuCapture {
+        if gpuCapture != nil {
             setenv("MTL_CAPTURE_ENABLED", "1", 1)
-            // Remove existing .gputrace at path (Metal requires it not to exist)
-            let fm = FileManager.default
-            if fm.fileExists(atPath: capturePath) {
-                try? fm.removeItem(atPath: capturePath)
-            }
-            print("GPU capture enabled → \(capturePath)")
-            print("  Auto-limiting to 5 tokens (full capture records every Metal dispatch)")
-            print("  Open in Xcode after completion: open \(capturePath)")
         }
 
         // GPU trace: validate duration
@@ -895,8 +911,34 @@ struct MlxCommand: ParsableCommand {
             throw ExitCode.failure
         }
 
+        #if AFM_INFERENCE_PROFILES
+        if (profileShow || profileSave != nil || profileDefault || inferenceProfile != nil) && mlxRuntime != .mlx {
+            throw ValidationError("Inference profiles require the native MLX runtime")
+        }
+        #endif
         let resolvedModel = try resolveRemoteDwarfStarModelIfNeeded(rawModel)
         let runtimeBackend = try resolveRuntimeBackend(model: resolvedModel)
+        let profileControls: InferenceProfileControls?
+        #if AFM_INFERENCE_PROFILES
+        if runtimeBackend == .mlx {
+            profileControls = try configureInferenceProfile(modelID: resolvedModel, store: modelStore)
+            if profileShow || profileSave != nil || profileDefault { return }
+        } else {
+            profileControls = nil
+        }
+        #else
+        profileControls = nil
+        #endif
+        if let capturePath = gpuCapture {
+            // Remove existing .gputrace at path (Metal requires it not to exist)
+            let fm = FileManager.default
+            if fm.fileExists(atPath: capturePath) {
+                try? fm.removeItem(atPath: capturePath)
+            }
+            print("GPU capture enabled → \(capturePath)")
+            print("  Auto-limiting to 5 tokens (full capture records every Metal dispatch)")
+            print("  Open in Xcode after completion: open \(capturePath)")
+        }
         if case .run(let suites, let openReport) = evaluationAction {
             guard runtimeBackend == .mlx else {
                 throw ValidationError("--eval currently supports MLX directory checkpoints; DwarfStar GGUF evaluation is not yet available")
@@ -1034,6 +1076,7 @@ struct MlxCommand: ParsableCommand {
                 initialAttachments: resolvedMediaURLs
             )
             terminalConfiguration.mlxRuntime = runtime
+            terminalConfiguration.inferenceProfile = profileControls
             try runTerminalChat(terminalConfiguration)
             return
         }
@@ -1112,7 +1155,7 @@ struct MlxCommand: ParsableCommand {
         let prewarmEnabled = prewarm.lowercased() != "n" && prewarm.lowercased() != "no" && prewarm != "0"
 
         let templateKwargs = parsedKwargs.isEmpty ? nil : parsedKwargs.mapValues { AnyCodable($0) }
-        try runServer { [defaultGuidedJsonSchema] in
+        try runServer { [self, defaultGuidedJsonSchema] in
             let mlxModel = try await MLXLoadReporter(modelID: selectedModel).load(runtime)
             // Prewarm MLX Metal kernels (prefill + decode + gated-delta step) so the FIRST
             // real request doesn't pay the one-time ~0.35s graph/kernel compilation that
@@ -1151,6 +1194,7 @@ struct MlxCommand: ParsableCommand {
                     defaultGuidedJsonSchema: defaultGuidedJsonSchema,
                     defaultChatTemplateKwargs: templateKwargs,
                     forceDisableThinking: noThink,
+                    inferenceProfile: profileControls,
                     mlxModelID: selectedModel,
                     mlxModel: mlxModel,
                     mlxRepetitionPenalty: repetitionPenalty,
