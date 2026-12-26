@@ -55,7 +55,10 @@ def verify(binary, root, deepseek_config, smoke_model):
         (parent / "models" / "m").symlink_to(muse if parent.name == "a" else qwen)
     run("-m", "models/m", "--profile", "balanced", "--mtp", "--mtp-model",
         "../draft", "--profile-save", "relative", cwd=root / "a")
-    assert json.loads((prefs / "relative.json").read_text())["assistant"] == str(assistant.resolve())
+    saved = Path(json.loads((prefs / "relative.json").read_text())["assistant"])
+    # Foundation and Python may spell the same macOS temp directory with
+    # /var or /private/var. Compare the referenced directory.
+    assert saved.is_absolute() and saved.samefile(assistant)
     run("-m", "./models/m", "--profile", "quality", "--profile-default", cwd=root / "a")
     assert preview(muse)["profile"] == "quality"
     other = json.loads(run("-m", "./models/m", "--profile-show", cwd=root / "b"))
