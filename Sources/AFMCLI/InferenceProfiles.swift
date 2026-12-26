@@ -51,10 +51,14 @@ private struct ModelProfileSelection: Sendable {
     }
 }
 
-private func profileIdentifier(_ value: String) -> String {
+private func localProfilePath(_ value: String) -> URL? {
     let expanded = (value as NSString).expandingTildeInPath
-    guard FileManager.default.fileExists(atPath: expanded) else { return value }
-    return URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath().path
+    guard FileManager.default.fileExists(atPath: expanded) else { return nil }
+    return URL(fileURLWithPath: expanded).standardizedFileURL
+}
+
+private func profileIdentifier(_ value: String) -> String {
+    localProfilePath(value)?.resolvingSymlinksInPath().path ?? value
 }
 
 extension MlxCommand {
@@ -63,10 +67,14 @@ extension MlxCommand {
     static func profileModelID(_ input: String) -> String {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         if value.isEmpty { return value }
-        return value.contains("/") ? profileIdentifier(value) : "mlx-community/" + value
+        guard value.contains("/") else { return "mlx-community/" + value }
+        // Preserve the public model ID even when the HF cache is symlinked.
+        // Only the preference key needs the underlying physical location.
+        return localProfilePath(value)?.path ?? value
     }
 
-    mutating func configureInferenceProfile(modelID: String, store: AFMMLXModelStore) throws -> InferenceProfileControls? {
+    mutating func configureInferenceProfile(modelID advertisedID: String, store: AFMMLXModelStore) throws -> InferenceProfileControls? {
+        let modelID = profileIdentifier(advertisedID)
         let selection = ModelProfileSelection(modelID: modelID)
         var choice = try inferenceProfile ?? selection.current()
         // Do not reinterpret existing manual tuning or benchmark environments.
@@ -130,7 +138,7 @@ extension MlxCommand {
             }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            let preview = Preview(profile: name, managed: !unmanaged, model: modelID, approximate: plan.approximate, settings: plan)
+            let preview = Preview(profile: name, managed: !unmanaged, model: advertisedID, approximate: plan.approximate, settings: plan)
             print(String(decoding: try encoder.encode(preview), as: UTF8.self))
             return nil
         }

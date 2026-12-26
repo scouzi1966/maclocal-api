@@ -61,6 +61,11 @@ def verify(binary, root, deepseek_config, smoke_model):
     assert saved.is_absolute() and saved.samefile(assistant)
     run("-m", "./models/m", "--profile", "quality", "--profile-default", cwd=root / "a")
     assert preview(muse)["profile"] == "quality"
+    alias = root / "a" / "models" / "m"
+    alias_preview = preview(alias)
+    assert alias_preview["profile"] == "quality"
+    assert Path(alias_preview["model"]).name == "m"
+    assert Path(alias_preview["model"]).parent.name == "models"
     other = json.loads(run("-m", "./models/m", "--profile-show", cwd=root / "b"))
     assert other["settings"]["family"] == "qwen4" and not other["managed"]
     run("-m", str(muse), "--profile", "balanced", "--profile-default")
