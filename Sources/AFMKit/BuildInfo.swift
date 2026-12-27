@@ -4,7 +4,7 @@
 import Foundation
 
 public struct BuildInfo {
-    public static let version: String? = "v0.9.22"
+    public static let version: String? = "v0.9.23"
     static let commit: String? = nil
 
     /// True only when the executable was compiled with the toolchain required

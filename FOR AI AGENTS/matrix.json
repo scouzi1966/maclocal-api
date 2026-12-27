@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "afm": "v0.9.22",
+  "afm": "v0.9.23",
   "afmkit": "0.1.26",
   "scope": "Public command declarations, explicit HTTP registrations and terminal switches. See support.json for capabilities.",
   "conventions": {

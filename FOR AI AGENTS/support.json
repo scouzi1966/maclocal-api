@@ -1,5 +1,5 @@
 {
-  "afm": "v0.9.22",
+  "afm": "v0.9.23",
   "afmkit": "0.1.26",
   "scope": "Operational routing for this revision. Examples are representative. Omitted checkpoints are unclassified. Probe the selected model and exact quantization.",
   "states": {

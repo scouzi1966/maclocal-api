@@ -2,17 +2,15 @@
 
 Profiles choose how AFM runs a checkpoint. They leave reasoning effort, sampling, output length and context size under the caller's control. The current implementation supports the native MLX backend. A new selection takes effect when you restart AFM. It never unloads a model during a conversation.
 
-## Build and try profiles
+## Try profiles
 
-This checkout pins AFMKit 0.1.26. The released AFM 0.9.22 predates profiles. Check `afm mlx --profile-list` before using a different binary.
+AFM 0.9.23 includes inference profiles and pins AFMKit 0.1.26. Check `afm mlx --profile-list` before using a different binary.
 
 ```bash
-Scripts/swiftpm-reliable.sh build -c release --product afm
-AFM=.build/release/afm
 MODEL=mlx-community/Qwen4-35B-A3B-4bit
-"$AFM" mlx --profile-list
-"$AFM" mlx -m "$MODEL" --profile balanced --profile-show
-"$AFM" mlx -m "$MODEL" --profile balanced -w
+afm mlx --profile-list
+afm mlx -m "$MODEL" --profile balanced --profile-show
+afm mlx -m "$MODEL" --profile balanced -w
 ```
 
 In **AFM controls → Inference profile**, the active line describes this process. Choose a profile under **Next launch** and click **Save**. Restart without an explicit `--profile`. The controls are available locally on the Mac serving the model. They cannot change a running server.
@@ -34,7 +32,7 @@ With no saved preference or explicit selection, AFM preserves CLI defaults and m
 For Muse, use an existing local assistant directory. The assistant requires a separate download of approximately 5.54 GB. AFM never downloads it as a side effect of choosing a preset. Assistance applies to eligible greedy text requests, with ordinary decoding for other requests. Check long answers for completion, especially at depth 7.
 
 ```bash
-"$AFM" mlx -m "$MUSE" --vlm --profile balanced --mtp-model "$ASSISTANT" \
+afm mlx -m "$MUSE" --vlm --profile balanced --mtp-model "$ASSISTANT" \
     --temperature 0 --reasoning-effort high
 ```
 
@@ -45,10 +43,10 @@ For a new or unrecognized checkpoint, AFM uses standard execution. The resolver 
 ## Save and edit your own policy
 
 ```bash
-"$AFM" mlx -m "$MODEL" --profile balanced --prefill-step-size 1024 --concurrent 2 --profile-save my-chat
-"$AFM" mlx -m "$MODEL" --profile my-chat --profile-show
-"$AFM" mlx -m "$MODEL" --profile my-chat --profile-default
-"$AFM" mlx -m "$MODEL" --profile balanced --profile-default
+afm mlx -m "$MODEL" --profile balanced --prefill-step-size 1024 --concurrent 2 --profile-save my-chat
+afm mlx -m "$MODEL" --profile my-chat --profile-show
+afm mlx -m "$MODEL" --profile my-chat --profile-default
+afm mlx -m "$MODEL" --profile balanced --profile-default
 ```
 
 The last command restores the Balanced preference. Use the same model ID or path that you used to save the profile. The CLI prints the file location. Each new name creates a new JSON file under `~/.afm/profiles` or the absolute directory in `AFM_PROFILE_DIR`. Existing names and built-ins are protected. Edit your JSON file locally, or choose **Duplicate and edit** to save another copy from the selected preset in the WebUI. Blank fields inherit from the selected policy. A WebUI copy uses the saved policy, excluding transient CLI overrides.
