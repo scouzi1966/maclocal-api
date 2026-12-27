@@ -75,3 +75,56 @@ after warm-up.
 All five AFM configurations produced the same visible text hashes and
 cache replay results. Neither kernel change showed a repeatable speedup.
 The branch retains the existing kernels.
+
+## Concurrent Qwen4 matrix
+
+Use `benchmark_qwen4_matrix.py` to measure one warmed local HTTP server at a
+time. Run the server and client on the same Mac. Use a local snapshot on an
+external volume and leave download caches there. Stop competing inference
+jobs before measuring. For paired development, build the AFM tree against
+the changed SDK using the repository wrapper. The released CLI and its
+pinned SDK stay unchanged.
+
+```sh
+MACLOCAL_AFMKIT_PATH=/path/to/AFMKit Scripts/swiftpm-reliable.sh build -c release --product afm
+export MODEL=/Volumes/models/Qwen4-35B-A3B-4bit
+export CLIENTS=4
+.build/release/afm mlx -m "$MODEL" --hostname 127.0.0.1 --port 9999 \
+    --no-think --disable-prefix-caching --concurrent "$CLIENTS"
+```
+
+Run the client in another terminal with the same model and client variables.
+
+```sh
+python3 Scripts/benchmarks/benchmark_qwen4_matrix.py \
+    --url http://127.0.0.1:9999/v1 --model "$MODEL" --clients "$CLIENTS" \
+    > "baseline-$CLIENTS.jsonl"
+```
+
+Restart with the candidate settings in the AFMKit Qwen4 notes and repeat
+the client command with `--compare "baseline-$CLIENTS.jsonl"` and a separate
+output file. Use client counts 1, 2, 4 and 8, restarting the server at each
+count. Each run warms the server twice and then requests 256 output tokens
+per client at approximately 4K, 16K, 64K and 128K. Set any explicit server
+context limit above 131,328. For oMLX or mlx-serve use the corresponding
+model alias and port, disable caches and speculation, and omit `--compare`.
+Verify prompt lengths agree and record the server versions, checkpoint
+revision and binary hashes alongside the JSONL.
+
+- `aggregate_tps` counts output tokens from the first request submission
+  through the last completion. It includes queueing and prefill.
+- `ttft` starts at submission and ends at the first non-whitespace text.
+  `stream_tps` uses the remaining token count over the remaining time.
+  Chunk coalescing can affect that rate. Prompt tokens divided by TTFT
+  include HTTP and scheduling time.
+- The reported p95 is a nearest-rank observation within a cohort. At these
+  client counts it equals the maximum. Use many independent runs before
+  making latency percentile claims. Capture process and Metal memory
+  separately on the host.
+- `--quality` runs six single-client probes instead of the throughput
+  workload. Compare with the same option on both runs. A formatting error
+  fails the exact answer check even when the two servers agree. The
+  `matches` field compares the two streams independently. Treat exit status
+  1 as a failed check and inspect individual results.
+
+Keep the generated JSONL outside the repository.
