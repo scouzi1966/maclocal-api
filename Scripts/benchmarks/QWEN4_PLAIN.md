@@ -119,8 +119,8 @@ revision and binary hashes alongside the JSONL.
   include HTTP and scheduling time.
 - The reported p95 is a nearest-rank observation within a cohort. At these
   client counts it equals the maximum. Use many independent runs before
-  making latency percentile claims. Capture process and Metal memory
-  separately on the host.
+  making latency percentile claims. Use the process sampler below for footprint.
+  Capture Metal allocator counters separately when available.
 - `--quality` runs six single-client probes instead of the throughput
   workload. Compare with the same option on both runs. A formatting error
   fails the exact answer check even when the two servers agree. The
@@ -128,3 +128,29 @@ revision and binary hashes alongside the JSONL.
   1 as a failed check and inspect individual results.
 
 Keep the generated JSONL outside the repository.
+
+### Measuring server memory on macOS
+
+For a local server, pass the PID of the process that owns the model to
+`--server-pid`. For example, start the built AFM binary directly in the
+background in the same shell, record its PID with `server_pid=$!`, and wait
+for it to be ready. Use the model and client variables defined above.
+
+```sh
+python3 Scripts/benchmarks/benchmark_qwen4_matrix.py \
+    --url http://127.0.0.1:9999/v1 --model "$MODEL" --clients "$CLIENTS" \
+    --server-pid "$server_pid" > "memory-$CLIENTS.jsonl"
+```
+
+The optional sampler reads macOS `ri_phys_footprint` at the cohort boundaries
+and every 0.5 seconds. `peak_footprint_bytes` is the largest observed value.
+`footprint_samples` is the number of observations. Divide bytes by 1,073,741,824
+for GiB. An unreadable or replaced process fails the measurement. The PID
+must identify the inference process itself. The sampler excludes children,
+can miss transient spikes and cannot isolate GPU allocations.
+
+Use the same warmup, sequence of prompt sizes and cache policy for each
+engine. Report the inference process and flags. Compare answers with a
+single-client reference for each prompt if simultaneous arrivals produce
+different results. A run that returns the correct number of tokens can still
+have a different response hash.

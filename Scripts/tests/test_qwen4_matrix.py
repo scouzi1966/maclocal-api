@@ -1,12 +1,13 @@
 """Validate concurrent accounting and stream checks without an inference server."""
 import io
 import json
+import os
 import sys
 import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "benchmarks"), *sys.path]):
     import benchmark_qwen4_matrix as matrix
@@ -22,6 +23,34 @@ def stream(*chunks, cached=0, done=True):
 
 class MatrixTests(unittest.TestCase):
     args = SimpleNamespace(url="http://127.0.0.1:9999/v1", model="qwen4")
+
+    @unittest.skipUnless(sys.platform == "darwin", "macOS process accounting")
+    def test_live_footprint(self):
+        read = matrix.footprint_reader(os.getpid())
+        self.assertGreater(read(), 0)
+        self.assertGreater(read(), 0)
+
+    def test_reject_bad_pid(self):
+        for pid in (0, -1, 2**32 + 1):
+            with self.assertRaises(ValueError):
+                matrix.footprint_reader(pid)
+
+    def test_footprint_peak_and_missing_samples(self):
+        stop = Mock()
+        stop.wait.side_effect = [False, False, True]
+        result = matrix.monitor(Mock(side_effect=[1, 18, 2, 3]), stop)
+        self.assertEqual(result, dict(peak_footprint_bytes=18, footprint_samples=4))
+        args = SimpleNamespace(**vars(self.args), read_footprint=Mock(side_effect=OSError("exited")))
+        with patch.object(matrix.urllib.request, "urlopen", return_value=stream("ok")), self.assertRaises(OSError):
+            matrix.run(args, "test", ["one"], 2)
+
+    def test_footprint_does_not_change_answer_check(self):
+        args = SimpleNamespace(**vars(self.args), read_footprint=lambda: 123)
+        with patch.object(matrix.urllib.request, "urlopen", return_value=stream("ok")):
+            result = matrix.run(args, "test", ["one"], 2, "ok")
+        self.assertEqual(result["peak_footprint_bytes"], 123)
+        self.assertGreaterEqual(result["footprint_samples"], 2)
+        self.assertTrue(result["passed"])
 
     def test_first_visible_text_and_validation(self):
         with patch.object(matrix.urllib.request, "urlopen", return_value=stream(" ", "ok")), \

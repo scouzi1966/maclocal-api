@@ -13,11 +13,13 @@ exact-answer tasks and retrieval in varied text. JSONL goes to stdout.
 """
 import argparse
 import concurrent.futures
+import ctypes
 import hashlib
 import json
 import math
 import random
 import statistics
+import sys
 import threading
 import time
 import urllib.request
@@ -103,10 +105,58 @@ def ask(args, text, limit, barrier):
                 response_hash=digest(answer), answer=answer, finish=finish)
 
 
+class ProcessUsage(ctypes.Structure):
+    """Darwin sys/resource.h rusage_info_v0 for proc_pid_rusage."""
+    _fields_ = [
+        ("uuid", ctypes.c_uint8 * 16),
+        ("user_time", ctypes.c_uint64), ("system_time", ctypes.c_uint64),
+        ("idle_wakeups", ctypes.c_uint64), ("interrupt_wakeups", ctypes.c_uint64),
+        ("pageins", ctypes.c_uint64), ("wired", ctypes.c_uint64),
+        ("resident", ctypes.c_uint64), ("footprint", ctypes.c_uint64),
+        ("started", ctypes.c_uint64), ("exited", ctypes.c_uint64),
+    ]
+
+
+def footprint_reader(pid):
+    if sys.platform != "darwin" or not 0 < pid <= 2**31 - 1:
+        raise ValueError("--server-pid requires a positive local macOS process ID")
+    read = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True).proc_pid_rusage
+    read.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.POINTER(ProcessUsage)]
+    read.restype = ctypes.c_int
+    usage = ProcessUsage()
+
+    def sample():
+        started = usage.started
+        if read(pid, 0, ctypes.byref(usage)) != 0:
+            raise OSError(ctypes.get_errno(), f"Cannot sample server PID {pid}")
+        if usage.exited or (started and usage.started != started):
+            raise RuntimeError(f"Server PID {pid} changed or exited")
+        return usage.footprint
+
+    sample()
+    return sample
+
+
+def monitor(read, stop):
+    peak = read()
+    count = 1
+    while not stop.wait(0.5):
+        peak = max(peak, read())
+        count += 1
+    return dict(peak_footprint_bytes=max(peak, read()), footprint_samples=count + 1)
+
+
 def run(args, name, texts, limit, expected=None):
     barrier = threading.Barrier(len(texts))
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(texts)) as pool:
-        results = list(pool.map(lambda text: ask(args, text, limit, barrier), texts))
+    read = getattr(args, "read_footprint", None)
+    stop = threading.Event()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(texts) + int(read is not None)) as pool:
+        sampler = pool.submit(monitor, read, stop) if read is not None else None
+        try:
+            results = list(pool.map(lambda text: ask(args, text, limit, barrier), texts))
+        finally:
+            stop.set()
+        memory = sampler.result() if sampler is not None else {}
     wall = max(r["end"] for r in results) - min(r["start"] for r in results)
     passed = True
     for row in results:
@@ -124,7 +174,7 @@ def run(args, name, texts, limit, expected=None):
                 median_ttft=statistics.median(r["ttft"] for r in results),
                 last_ttft=max(r["ttft"] for r in results), wall=wall,
                 cohort_p95_s=latencies[math.ceil(.95*len(results))-1],
-                aggregate_tps=sum(r["output_tokens"] for r in results)/wall)
+                aggregate_tps=sum(r["output_tokens"] for r in results)/wall, **memory)
 
 
 def signature(result):
@@ -140,7 +190,13 @@ def main():
     parser.add_argument("--lengths", type=int, nargs="+", default=LENGTHS, choices=LENGTHS)
     parser.add_argument("--quality", action="store_true", help="Single-client exact-answer probes instead of speed tests")
     parser.add_argument("--compare", type=argparse.FileType("r"))
+    parser.add_argument("--server-pid", type=int, help="Sample this local macOS server process every 0.5 s")
     args = parser.parse_args()
+    if args.server_pid is not None:
+        try:
+            args.read_footprint = footprint_reader(args.server_pid)
+        except (ValueError, OSError, RuntimeError) as error:
+            parser.error(str(error))
     if len(set(args.lengths)) != len(args.lengths) or (args.quality and args.clients != 1):
         parser.error("Use unique lengths and one client for quality probes")
     reference = {}
