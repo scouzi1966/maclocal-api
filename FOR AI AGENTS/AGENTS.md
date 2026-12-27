@@ -1,8 +1,8 @@
 # AFM operator guide for AI agents
 
-**Scope** · AFM v0.9.22, maclocal-api revision `42fdafe`, AFMKit 0.1.24. This directory describes the installed Swift program `afm` and its source. Follow the [repository instructions](../AGENTS.md) for development. Confirm the user's binary before applying version-specific behavior.
+**Scope** · This checkout pins AFMKit 0.1.26. AFM v0.9.22 binaries use AFMKit 0.1.24 and lack inference profiles. This directory describes the installed Swift program `afm` and its source. Follow the [repository instructions](../AGENTS.md) for development. Confirm the user's binary before applying version-specific behavior.
 
-AFM runs local inference on Apple Silicon. One process can answer a prompt, host a terminal chat, or expose a loopback HTTP server with an optional browser UI. The same executable also provides native utilities, media generation, checkpoint conversion and evaluation. It can proxy other servers. **[AFMKit is the fundamental building block](https://github.com/scouzi1966/AFMKit/blob/main/FOR%20AI%20AGENTS/AGENTS.md)**. It supplies the Swift contracts, providers, inference runtimes and shared types. maclocal-api owns the CLI, orchestration, terminal UI, HTTP adapters and browser integration. The SDK guide tracks main. Check the [exact pin](../Package.swift) and [tagged SDK](https://github.com/scouzi1966/AFMKit/tree/v0.1.24) for release behavior.
+AFM runs local inference on Apple Silicon. One process can answer a prompt, host a terminal chat, or expose a loopback HTTP server with an optional browser UI. The same executable also provides native utilities, media generation, checkpoint conversion and evaluation. It can proxy other servers. **[AFMKit is the fundamental building block](https://github.com/scouzi1966/AFMKit/blob/main/FOR%20AI%20AGENTS/AGENTS.md)**. It supplies the Swift contracts, providers, inference runtimes and shared types. maclocal-api owns the CLI, orchestration, terminal UI, HTTP adapters and browser integration. The SDK guide tracks main. Check the [exact pin](../Package.swift) and [tagged SDK](https://github.com/scouzi1966/AFMKit/tree/v0.1.26) for release behavior.
 
 ## Start here
 

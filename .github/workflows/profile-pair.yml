@@ -1,0 +1,36 @@
+name: Paired MLX inference profiles
+on:
+  workflow_dispatch:
+    inputs:
+      afmkit_sha:
+        description: Reviewed AFMKit commit (full SHA)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - name: Require immutable SDK revision
+        env:
+          SDK_SHA: ${{ inputs.afmkit_sha }}
+        run: '[[ "$SDK_SHA" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          repository: scouzi1966/AFMKit
+          ref: ${{ inputs.afmkit_sha }}
+          persist-credentials: false
+          path: .paired/AFMKit
+          submodules: recursive
+      - name: Build and validate paired profiles offline
+        run: |
+          export MACLOCAL_AFMKIT_PATH="$PWD/.paired/AFMKit"
+          Scripts/swiftpm-reliable.sh build -c release --product afm \
+            -Xswiftc -disable-upcoming-feature -Xswiftc MemberImportVisibility
+          python3 Scripts/test-inference-profiles.py --binary .build/release/afm

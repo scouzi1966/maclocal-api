@@ -8,6 +8,7 @@ public struct TerminalChatConfiguration: Sendable {
     public let backend: AFMBackend
     public let backendName: String
     public let modelName: String
+    package var inferenceProfile: InferenceProfileControls?
     package var mlxRuntime: AFMMLXRuntime?
     public let engine: EngineConfig
     public let generation: GenerationConfig
@@ -1088,6 +1089,32 @@ public final class AFMTerminalChat: @unchecked Sendable {
             resetTransientSessionState()
             terminal.clearScreen(); drawWelcome()
         case "/clear": terminal.clearScreen(); drawWelcome()
+        case "/profile":
+            guard let profile = configuration.inferenceProfile else {
+                terminal.write("No managed inference profile for this runtime.\n")
+                return false
+            }
+            let names = (try? profile.choices()) ?? []
+            if pieces.count == 1 {
+                terminal.write("Active: \(profile.name) · \(profile.summary)\n")
+                do {
+                    let saved = try profile.saved() ?? "CLI defaults (no saved profile)"
+                    terminal.write("Next launch without --profile: \(saved)\n")
+                } catch {
+                    terminal.write("Could not read the saved profile.\n")
+                }
+                terminal.write("Set next launch: /profile <name> · \(names.joined(separator: ", "))\n")
+                terminal.write("Speed can approximate DeepSeek prefill. An explicit --profile overrides the saved choice.\n")
+            } else if pieces.count == 2, names.contains(pieces[1]) {
+                do {
+                    try profile.select(pieces[1], nil)
+                    terminal.write("Saved \(pieces[1]) for this model. Restart without --profile to apply.\n")
+                } catch {
+                    terminal.write("Could not save profile. Use /profile to see choices.\n")
+                }
+            } else {
+                terminal.write("Use /profile to see available profiles.\n")
+            }
         case "/status": terminal.write("\(configuration.backendName) · \(configuration.modelName)\n\(lastStatistics)\n")
         case "/reasoning":
             let value = pieces.dropFirst().first?.lowercased()
@@ -1186,6 +1213,9 @@ public final class AFMTerminalChat: @unchecked Sendable {
         let colorNote = capabilities.color ? "color" : "no-color"
         terminal.write("\(style("AFM Terminal Chat", "1;36"))  \(configuration.backendName) · \(configuration.modelName)\n")
         terminal.write(style("Terminal: \(capabilities.terminalProgram) · \(colorNote) · Enter sends · Ctrl-T transcript · Ctrl-C cancels", "2") + "\n")
+        if let profile = configuration.inferenceProfile {
+            terminal.write("Profile \(profile.name) · \(profile.summary) · /profile\n")
+        }
         terminal.write("Type \(style("/help", "36")) for commands. Model output is never executed automatically.\n\n")
     }
 
@@ -1196,6 +1226,7 @@ public final class AFMTerminalChat: @unchecked Sendable {
         /retry /edit                      regenerate or edit the previous prompt
         /reasoning [collapsed|expanded|off|last]
                                         control reasoning panels
+        /profile [name]                   inspect or select for next launch
         /status /history /search <text>   runtime and persisted-session search
         /resume <session-id>              resume a saved session
         /scroll                            open the transcript overlay (same as Ctrl-T)

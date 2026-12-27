@@ -16,6 +16,12 @@ afm mlx -m "$MODEL" --temperature 0 --no-think --max-tokens 128 --json \
 
 Check for 323 in the final answer. Increase the token budget if a reasoning model never reached visible text. Some templates interpret `--no-think` as reduced reasoning.
 
+## Inference profiles
+
+Verify `afm mlx --profile-list` on the installed binary. Use `afm mlx -m "$MODEL" --profile-show` before loading. A saved choice applies to this model unless overridden. With no choice, `managed: false` preserves manual options. Do not save a preference unless requested. The [profile guide](../docs/inference-profiles.md) covers editable copies, the TUI and WebUI.
+
+Use full prefill for fidelity. DeepSeek Speed uses approximate bounded prefill on eligible M3 Ultra hardware and can change answers. For Muse, the optional local assistant is separate. Ordinary Qwen4 decoding stays the default. Record the resolved plan, checkpoint and options when benchmarking.
+
 ## Control dimensions independently
 
 | Question | Controls | How to verify |
@@ -58,7 +64,7 @@ afm mlx -m "$MUSE" --vlm --reasoning-effort low --temperature 0 \
 
 ### DeepSeek
 
-The [original V4.1 Flash 1214](https://github.com/scouzi1966/AFMKit/blob/v0.1.24/docs/DEEPSEEK_V41_FLASH.md) uses native MLX. Keep all 48 original shards available. Budget about 475 GiB disk, at least 290 GiB Metal recommended working set and additional memory for macOS and inference. Check Metal's reported limit independently of physical RAM. Use one text sequence, at most 32,768 total tokens and full prompt processing. No DSML tool calls, image input, DSpark, converted quants or prefix snapshots on this path.
+The [original V4.1 Flash 1214](https://github.com/scouzi1966/AFMKit/blob/v0.1.26/docs/DEEPSEEK_V41_FLASH.md) uses native MLX. Keep all 48 original shards available. Budget about 475 GiB disk, at least 290 GiB Metal recommended working set and additional memory for macOS and inference. Check Metal's reported limit independently of physical RAM. Use one text sequence, at most 32,768 total tokens and full prompt processing. No DSML tool calls, image input, DSpark, converted quants or prefix snapshots on this path.
 
 ```sh
 AFM_V41_CED_PREFILL=0 afm mlx -m "$MODEL_DIR" --no-think \

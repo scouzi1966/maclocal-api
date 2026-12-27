@@ -34,6 +34,7 @@ echo "[release-gate] Verifying custom-prefix install and uninstall"
 INSTALL_PREFIX="$PREFIX" \
   ./build.sh --stable --yes --no-clean --skip-submodules --skip-webui --install
 "$PREFIX/bin/afm" --version >/dev/null
+python3 Scripts/test-inference-profiles.py --binary "$PREFIX/bin/afm"
 Scripts/resolve-afmkit-resource.sh --metallib "$PREFIX/bin" >/dev/null
 printf 'unrelated\n' > "$PREFIX/bin/release-gate-unrelated"
 INSTALL_PREFIX="$PREFIX" Scripts/uninstall.sh

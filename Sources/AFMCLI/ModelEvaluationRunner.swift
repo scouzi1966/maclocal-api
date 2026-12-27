@@ -426,6 +426,7 @@ extension MlxCommand {
         openReport: Bool
     ) -> String {
         var args = ["afm", "mlx", "-m", shellQuote(modelID), "--eval"]
+        if let inferenceProfile { args += ["--profile", shellQuote(inferenceProfile)] }
         if suites != ["comprehensive"] {
             for suite in suites { args += ["--eval-suite", shellQuote(suite)] }
         }
@@ -448,7 +449,7 @@ extension MlxCommand {
             args += ["--instructions", shellQuote(instructions)]
         }
         if mtp { args.append("--mtp") }
-        if mtpDepth != 1 { args += ["--mtp-depth", String(mtpDepth)] }
+        if mtp || mtpDepth != 1 { args += ["--mtp-depth", String(mtpDepth)] }
         if let profile = try? QwenMTPCLIProfile.resolve(
             option: qwenMTPProfile, environment: ProcessInfo.processInfo.environment)
         {

@@ -377,6 +377,7 @@ public class Server: @unchecked Sendable {
     private let defaultGuidedJsonSchema: ResponseFormat?
     private let defaultChatTemplateKwargs: [String: AnyCodable]?
     private let forceDisableThinking: Bool
+    private let inferenceProfile: InferenceProfileControls?
     private let mlxModelID: String?
     private let mlxModel: AFMMLXModel?
     private let afmModel: AnyAFMModel?
@@ -422,7 +423,7 @@ public class Server: @unchecked Sendable {
         return FluxKleinQuantization(rawValue: value) ?? .int4
     }
 
-    public init(port: Int, hostname: String, verbose: Bool, veryVerbose: Bool = false, trace: Bool = false, streamingEnabled: Bool, instructions: String, adapter: String? = nil, temperature: Double? = nil, randomness: String? = nil, permissiveGuardrails: Bool = false, stop: String? = nil, webuiEnabled: Bool = false, gatewayEnabled: Bool = false, prewarmEnabled: Bool = true, telegramConfiguration: TelegramConfiguration? = nil, defaultGuidedJsonSchema: ResponseFormat? = nil, defaultChatTemplateKwargs: [String: AnyCodable]? = nil, forceDisableThinking: Bool = false, mlxModelID: String? = nil, mlxModel: AFMMLXModel? = nil, afmModel: AnyAFMModel? = nil, mlxRepetitionPenalty: Double? = nil, mlxTopP: Double? = nil, mlxMaxTokens: Int? = nil, mlxRawOutput: Bool = false, mlxTopK: Int? = nil, mlxMinP: Double? = nil, mlxPresencePenalty: Double? = nil, mlxSeed: Int? = nil, mlxMaxLogprobs: Int? = nil, contextWindow: Int? = nil, rateLimitRequests: Int = 600, rateLimitWindowSeconds: TimeInterval = 60, telemetry: AFMServerTelemetryAdapter? = nil) async throws {
+    public init(port: Int, hostname: String, verbose: Bool, veryVerbose: Bool = false, trace: Bool = false, streamingEnabled: Bool, instructions: String, adapter: String? = nil, temperature: Double? = nil, randomness: String? = nil, permissiveGuardrails: Bool = false, stop: String? = nil, webuiEnabled: Bool = false, gatewayEnabled: Bool = false, prewarmEnabled: Bool = true, telegramConfiguration: TelegramConfiguration? = nil, defaultGuidedJsonSchema: ResponseFormat? = nil, defaultChatTemplateKwargs: [String: AnyCodable]? = nil, forceDisableThinking: Bool = false, inferenceProfile: InferenceProfileControls? = nil, mlxModelID: String? = nil, mlxModel: AFMMLXModel? = nil, afmModel: AnyAFMModel? = nil, mlxRepetitionPenalty: Double? = nil, mlxTopP: Double? = nil, mlxMaxTokens: Int? = nil, mlxRawOutput: Bool = false, mlxTopK: Int? = nil, mlxMinP: Double? = nil, mlxPresencePenalty: Double? = nil, mlxSeed: Int? = nil, mlxMaxLogprobs: Int? = nil, contextWindow: Int? = nil, rateLimitRequests: Int = 600, rateLimitWindowSeconds: TimeInterval = 60, telemetry: AFMServerTelemetryAdapter? = nil) async throws {
         guard rateLimitRequests >= 0 else {
             throw Abort(.badRequest, reason: "rateLimitRequests must be zero or greater.")
         }
@@ -449,6 +450,7 @@ public class Server: @unchecked Sendable {
         self.defaultGuidedJsonSchema = defaultGuidedJsonSchema
         self.defaultChatTemplateKwargs = defaultChatTemplateKwargs
         self.forceDisableThinking = forceDisableThinking
+        self.inferenceProfile = inferenceProfile
         self.mlxModelID = mlxModelID
         self.mlxModel = mlxModel
         self.afmModel = afmModel
@@ -779,6 +781,33 @@ public class Server: @unchecked Sendable {
             response.headers.add(name: .cacheControl, value: "no-store")
             response.body = .init(data: try JSONSerialization.data(withJSONObject: payload))
             return response
+        }
+
+        if let controls = inferenceProfile, webuiEnabled {
+            app.get("afm", "inference-profile") { req -> Response in
+                try self.requireLocalWebControl(req)
+                let response = Response(status: .ok)
+                response.headers.contentType = .json
+                response.headers.add(name: .cacheControl, value: "no-store")
+                response.body = .init(data: try JSONSerialization.data(withJSONObject: [
+                    "active": controls.name, "summary": controls.summary, "choices": try controls.choices(),
+                    "saved": try controls.saved().map { $0 as Any } ?? NSNull()
+                ] as [String: Any]))
+                return response
+            }
+            app.on(.POST, "afm", "inference-profile", body: .collect(maxSize: "1kb")) { req -> HTTPStatus in
+                try self.requireLocalWebControl(req)
+                guard let host = req.headers.first(name: .host),
+                      req.headers.first(name: .origin) == "http://" + host,
+                      req.headers.first(name: "X-AFM-Profile") == "1" else {
+                    throw Abort(.forbidden)
+                }
+                let selection = try req.content.decode(WebProfileSelection.self)
+                guard try controls.choices().contains(selection.name) else { throw Abort(.badRequest) }
+                do { try controls.select(selection.name, selection.copy) }
+                catch { throw Abort(.badRequest, reason: "Cannot save this profile") }
+                return .noContent
+            }
         }
 
         app.get("afm", "launcher", "profile") { req -> Response in
@@ -1288,11 +1317,13 @@ public class Server: @unchecked Sendable {
 
     /// The staged chat renders the brand and active model from its own stores.
     /// Keep AFM controls outside the app's mount point and out of the document head.
-    static func injectWebUI(into html: inout String) {
+    static func injectWebUI(into html: inout String, profilesEnabled: Bool = false) {
         guard let head = html.range(of: "</head>", options: .caseInsensitive) else { return }
         html.insert(contentsOf: customCSSTemplate, at: head.lowerBound)
         let bodyEnd = html.range(of: "</body>", options: [.caseInsensitive, .backwards])
-        html.insert(contentsOf: dashboardTemplate, at: bodyEnd?.lowerBound ?? html.endIndex)
+        let dashboard = dashboardTemplate.replacingOccurrences(
+            of: "<!--AFM_PROFILE_CONTROLS-->", with: profilesEnabled ? profileTemplate : "")
+        html.insert(contentsOf: dashboard, at: bodyEnd?.lowerBound ?? html.endIndex)
     }
 
     private static let customCSSTemplate = """
@@ -1936,6 +1967,31 @@ public class Server: @unchecked Sendable {
     </script>
     """
 
+    private static let profileTemplate = """
+      <section id="afm-profile" hidden>
+        <h2>Inference profile</h2>
+        <div id="afm-profile-current" style="line-height:1.55"></div>
+        <div style="display:flex;align-items:center;gap:8px;margin:10px 0">
+          <label for="afm-profile-select">Next launch</label>
+          <select id="afm-profile-select" style="flex:1;min-width:0;padding:5px;color:inherit;background:#1e293b;border-radius:5px"></select>
+          <button id="afm-profile-save" type="button">Save</button>
+        </div>
+        <details id="afm-profile-editor">
+          <summary style="cursor:pointer;margin-bottom:8px">Duplicate and edit</summary>
+          <form id="afm-profile-copy" style="display:grid;gap:8px;margin-bottom:12px">
+            <label>New name <input name="name" required pattern="[a-z0-9][a-z0-9_\\-]{0,47}" placeholder="my-chat"></label>
+            <label>Prefill step <input name="prefillStepSize" type="number" min="1" max="32768" placeholder="Inherit"></label>
+            <label>Clients <input name="concurrent" type="number" min="1" max="256" placeholder="Inherit"></label>
+            <label>KV bits <select name="kvBits"><option value="">Inherit</option><option>4</option><option>8</option></select></label>
+            <label>Prefix cache <select name="prefixCaching"><option value="">Inherit</option><option value="true">On</option><option value="false">Off</option></select></label>
+            <label>Draft depth <input name="mtpDepth" type="number" min="1" max="32" placeholder="If MTP is enabled"></label>
+            <button type="submit">Save copy for next launch</button>
+          </form>
+        </details>
+        <div id="afm-profile-note" role="status" style="font-size:12px;line-height:1.5;color:#cbd5e1"></div>
+      </section>
+    """
+
     /// Live `/metrics` dashboard injected alongside the webui customCSS.
     /// Renders a slide-out panel from the right edge of the page that polls
     /// `GET /metrics` every 1s, parses the Prometheus text exposition output,
@@ -2022,6 +2078,18 @@ public class Server: @unchecked Sendable {
         font-size: 12px;
       }
       .afm-dash header .afm-dash-close:hover { background: #1e293b; }
+      #afm-profile[hidden] { display:none; }
+      #afm-profile button {
+        padding:6px 10px; border-radius:6px; background:#334155; color:#f1f5f9;
+        cursor:pointer; border:1px solid #475569; font-size:12px;
+      }
+      #afm-profile button:hover { background:#475569; }
+      #afm-profile button:disabled { opacity:0.6; cursor:wait; }
+      #afm-profile-select { text-overflow:ellipsis; }
+      #afm-profile-copy label { display:flex; justify-content:space-between; align-items:center; }
+      #afm-profile-copy input, #afm-profile-copy select {
+        color:#f1f5f9; background:#1e293b; border:1px solid #475569; border-radius:5px; width:55%; padding:5px;
+      }
       .afm-dash section { padding: 16px 20px; border-bottom: 1px solid #1e293b; }
       .afm-dash section h2 {
         margin: 0 0 10px; font-size: 11px; font-weight: 700;
@@ -2117,6 +2185,7 @@ public class Server: @unchecked Sendable {
         <button id="afm-pause">Pause</button>
         <button id="afm-refresh">Refresh</button>
       </div>
+      <!--AFM_PROFILE_CONTROLS-->
       <section>
         <h2>Live</h2>
         <div class="grid" id="afm-live-grid"></div>
@@ -2151,6 +2220,61 @@ public class Server: @unchecked Sendable {
     <script>
     (function(){
       // ── Toggle plumbing ────────────────────────────────────────────
+      function loadInferenceProfile() {
+        const url = '/afm/inference-profile';
+        const section = document.getElementById('afm-profile');
+        const select = document.getElementById('afm-profile-select');
+        const save = document.getElementById('afm-profile-save');
+        const note = document.getElementById('afm-profile-note');
+        if (!section) return;
+        fetch(url, {cache:'no-store'}).then(r => r.ok ? r.json() : null).then(p => {
+          if (!p || !Array.isArray(p.choices)) return;
+          document.getElementById('afm-profile-current').textContent = 'Active · ' + p.active + ' · ' + p.summary;
+          for (const name of p.choices) select.add(new Option(name, name));
+          select.value = p.choices.includes(p.saved) ? p.saved : 'balanced';
+          const editor = document.getElementById('afm-profile-copy');
+          select.onchange = () => {
+            note.textContent = 'Applies after restart. Speed may approximate DeepSeek prefill.';
+          };
+          if (p.saved == null) {
+            note.textContent = 'No saved profile. Restarting without --profile uses CLI defaults.';
+          } else {
+            select.onchange();
+          }
+          async function persist(copy) {
+            const submit = editor.querySelector('button');
+            submit.disabled = true;
+            const name = select.value;
+            save.disabled = select.disabled = true;
+            try {
+              const r = await fetch(url, {method:'POST',
+                headers:{'Content-Type':'application/json','X-AFM-Profile':'1'},
+                body:JSON.stringify({name,copy})});
+              if (!r.ok) throw new Error();
+              if (copy) {
+                select.add(new Option(copy.name, copy.name));
+                select.value = copy.name;
+                editor.reset();
+                document.getElementById('afm-profile-editor').open = false;
+              }
+              note.textContent = 'Saved ' + select.value + ' for this model. Restart without --profile to apply.';
+            } catch (_) {
+              note.textContent = 'Could not save. Check the name, model compatibility and settings.';
+            } finally { submit.disabled = save.disabled = select.disabled = false; }
+          }
+          save.onclick = () => persist();
+          editor.onsubmit = event => {
+            event.preventDefault();
+            const copy = {};
+            for (const [k,v] of new FormData(editor)) {
+              if (v !== '') copy[k] = k === 'name' ? v : k === 'prefixCaching' ? v === 'true' : Number(v);
+            }
+            persist(copy);
+          };
+          section.hidden = false;
+        }).catch(() => {});
+      }
+      loadInferenceProfile();
       var dash = document.getElementById('afm-dash');
       var controls = document.getElementById('afm-console-toggle');
       var toggle = document.getElementById('afm-dash-toggle');
@@ -2751,7 +2875,7 @@ public class Server: @unchecked Sendable {
             throw Abort(.internalServerError, reason: "WebUI index is not UTF-8 HTML.")
         }
 
-        Self.injectWebUI(into: &htmlString)
+        Self.injectWebUI(into: &htmlString, profilesEnabled: inferenceProfile != nil)
 
         var headers = HTTPHeaders()
         headers.add(name: .contentType, value: "text/html; charset=utf-8")
@@ -3157,6 +3281,11 @@ public class Server: @unchecked Sendable {
 enum GzipError: Error {
     case invalidData
     case decompressionFailed
+}
+
+private struct WebProfileSelection: Content {
+    let name: String
+    let copy: InferenceProfileControls.Copy?
 }
 
 private struct WebModelOperation: Content {

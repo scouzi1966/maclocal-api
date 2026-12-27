@@ -52,7 +52,7 @@ RULES = {
     "afm mlx": ["Use -m in automation. Bare IDs default to mlx-community. Use an absolute path to pin local assets.",
                 "TUI requires interactive stdin and stdout. Exclude webui, single-prompt, Telegram, raw, json and openclaw-config. Gateway is invalid.",
                 "Rate limit requests >= 0 and window > 0. Telegram requires interactive server mode.",
-                "Prefix caching defaults on. Explicit disable wins. MTP defaults off. No general inference profile selector.",
+                "Prefix caching defaults on. Explicit disable wins. MTP defaults off. Explicit --profile overrides a saved model preference. Otherwise use manual CLI defaults. Speed can approximate DeepSeek prefill.",
                 "no-think overrides reasoning effort and template kwargs. Media requires a compatible model.",
                 "Evaluation requires native MLX and excludes single-prompt, media, webui, openclaw-config, Telegram, tools-json, raw, json, concurrent, tui, no-alt-screen and max-kv-size.",
                 "DwarfStar accepts text only. Exclude vlm, media, kv-bits, mtp, eagle3, repetition-penalty, presence-penalty and guided-json.",
@@ -195,6 +195,8 @@ POST /v1/batches/{batch_id}/cancel mlx Cancel an in-progress job.
 POST /models/load main Compatibility acknowledgement for already loaded model only.
 POST /models/unload main Fixed server model. Unloading is rejected.
 GET /afm/runtime local-web Local runtime details including paths. Sensitive.
+GET /afm/inference-profile local-web Active settings and next-launch preference for native MLX.
+POST /afm/inference-profile local-web Save a choice or copy for next launch. Requires same origin and X-AFM-Profile header.
 GET /afm/launcher/profile local-web Local process launch description.
 POST /afm/launcher/start local-web Start a managed AFM child. Requires user authorization.
 GET /afm/launcher/status local-web Managed process status.
