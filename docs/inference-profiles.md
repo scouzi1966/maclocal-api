@@ -22,7 +22,7 @@ In terminal chat, use `--profile pick --tui` to select before loading. Type `/pr
 | Preset | Qwen4 35B | Muse Glimmer 1.5 30B MLX 4-bit | DeepSeek V4.1 Flash 1214 |
 |---|---|---|---|
 | quality | Ordinary decode | Ordinary decode | Full prefill |
-| balanced | Ordinary decode | Ordinary, or depth 3 with an explicitly supplied local assistant on M3 Ultra | Full prefill |
+| balanced | Ordinary decode | Ordinary, or assisted on M3 Ultra with a local assistant (see below) | Full prefill |
 | speed | Ordinary decode | Ordinary, or experimental depth 7 with the local assistant on M3 Ultra | Experimental bounded prefill on eligible M3 Ultra systems |
 
 With no saved preference or explicit selection, AFM preserves CLI defaults and manual tuning. The UI labels this baseline Balanced. Check `managed: false` in `--profile-show` JSON. Explicit Balanced is a managed preset and can set additional model-specific controls. For example, a local Muse assistant alone never activates speculation in an unmanaged launch. An explicit `--profile` wins over a saved preference. Explicit execution flags override inherited values, subject to validation. All profiles retain automatic architecture-specific kernel optimizations.
@@ -35,6 +35,10 @@ For Muse, use an existing local assistant directory. The assistant requires a se
 afm mlx -m "$MUSE" --vlm --profile balanced --mtp-model "$ASSISTANT" \
     --temperature 0 --reasoning-effort high
 ```
+
+On M3 Ultra, **Balanced with a Muse assistant** uses depth 3 with the pinned AFMKit 0.1.26. In testing, one XHigh request repeated until it hit the 8,192-token limit. With automatic prefill, add `--mtp-depth 5` to the command above to use the tested alternative. Development builds linked to the matching AFMKit `codex/qwen4-exact-m3` update select 5 for automatic prefill and keep 3 for custom prefill steps. Verify the resolved depth with `--profile-show`. Changing the depth can change the generated text even at temperature 0.
+
+When using `--prefill-step-size 512` with Muse, prefer Balanced. In an M3 Ultra test, Speed at depth 7 exhausted the token budget on XHigh with that step. Setting `--mtp-depth 3` restored the answer. The standard Speed preset with automatic prefill completed the same test.
 
 The community Qwen4 4-bit checkpoint has no embedded MTP head. In the M3 trials ordinary decode was also faster than depth-4 MTP on oQ4e. Use `--mtp` only with compatible assets.
 
